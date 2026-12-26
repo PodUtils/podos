@@ -14555,3 +14555,84 @@ holds a reference on that process, and a killed waiter leaves from its home proc
 ```sh
 kernels/linux/build.sh uml-inproc boot   # stophandoff: the line in each boot; a lost claim: kill -9 ends the waiter
 ```
+
+# T-335: passt: what a reader found beside the repair 0016
+
+**Source:** a reader of the patches 0011 to 0015, 2026-12-26
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+Four places in the way of the data from the guest are not strict. None has shown itself in a test:
+
+* A segment behind the window that passt has advertised is kept (`0015`), and upstream takes one too. An old copy
+  from the last round of the sequence numbers, 4 GiB before, could be sent to the server. No link of a guest
+  keeps a segment for so long.
+* A FIN that comes behind a gap is forgotten. The guest sends it again after its own time, 200 ms or more.
+* A segment whose number cannot be compared with the next one goes on to a subtraction.
+* A slot of `tcp_ooo.c` gives its memory back by the bytes that were written, not by the pages: up to 64 MiB in all
+  can stay after small writes that are far apart.
+
+## Premise
+
+By reading. `tcp_data_from_tap()`, `tcp_keep_from_tap()` and `tcp_ooo_drop()`.
+
+## Approach
+
+Keep the right edge of the largest window that was advertised, from the handshake on (the SYN has no window
+scaling), and cut each segment to it before it is kept. Keep the number of the FIN until the data before it has gone,
+also on `EPOLLOUT`. Drop what cannot be compared. Count the pages that a slot has touched. A window never gets
+smaller, so a correct guest loses nothing; and the migration state needs the edge too.
+
+## Prove
+
+```sh
+vm/passt/check.py PASST   # a segment behind the window; a FIN behind a gap; both with the numbers near 2^32
+```
+
+# T-336: UML: small findings of the readers of 2026-12-26
+
+**Source:** five readers of the patches of this release and of their repairs, 2026-12-26
+**Category:** defect
+**Milestone:** M1
+**Priority:** P2
+**Effort:** M
+**Status:** open
+
+## Problem
+
+The readers found what `0176` to `0179`, `0184`, `0188`, `inproc/0157`, `0158` and `0167` repair. These are left, each
+by reading only:
+
+* hostdev=, `0170`: an entry of an interrupt that is free is used again at once. A SIGIO batch that is still on its way,
+  or the event of time travel, can say "ready" to the next file. No data goes wrong.
+* hostfs: the first open to write of a file on an overlay of the host gives it another birth time. `0184` answers
+  with ESTALE, and the VFS looks again. An overlay of the guest above the share does not: such an open fails once.
+* hostfs: `open(O_CREAT | O_EXCL)` of a name that the host makes at the same moment takes the file of the host.
+* hostfs: a second look at a file can throw pages out of the cache for an answer that comes too late.
+* uml-inproc: after some execs that were slow and then failed, the pool can have up to as many empty processes
+  more than its limit. The next execs take them.
+* uml-inproc: at the limit of mappings of the host, the page of a guest that moves with `mremap()` can stay mapped
+  at the new address when the host refuses the unmap too (`um_unmap_moved()`).
+* uml-inproc: a kernel thread that works in the memory of a program (`io_uring`, `kthread_use_mm()`) gives its host
+  thread back at the end of its work only, not when another CPU asks for it (`0151`).
+* uml-inproc: with more than 512 sessions two of them can have one sum in the guard.
+* `--check-host` tries the processes with one mode only, and says "seccomp" where only ptrace mode has room.
+
+## Premise
+
+The places are in the code. Which of them a program can meet is not measured.
+
+## Approach
+
+One at a time, each with a test that shows it. For the first: the batch counts, and an entry waits for the batches that
+were there when it was freed.
+
+## Prove
+
+Each line needs its own test in `kernels/linux/boot/`; the entry is done when all have one or are shown to be
+impossible.

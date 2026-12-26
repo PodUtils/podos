@@ -1,0 +1,87 @@
+Subject: [PATCH] um: ptrace mode: the filter of the stub sees the end of a mapping
+
+The filter of 0161 let mmap() and munmap() pass when the address was below the stub. A
+length that reaches over the stub, or that goes around the end of the address space, was
+not refused. It now looks at length <= start of the stub - address, as the filter of
+seccomp mode does since 0039.
+
+Reproducer: the cases "over the stub" of kernels/linux/boot/stubfilter.c.
+
+---
+ arch/um/kernel/skas/stub_exe.c | 48 +++++++++++++++++++++++++++++++++---------
+ 1 file changed, 38 insertions(+), 10 deletions(-)
+
+diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
+index f4de372..4b2a50e 100644
+--- a/arch/um/kernel/skas/stub_exe.c
++++ b/arch/um/kernel/skas/stub_exe.c
+@@ -241,9 +241,14 @@ enum {
+ 	SPF_FLAGS, SPF_FLAGS_MASK, SPF_FLAGS_OK,
+ #if __BITS_PER_LONG > 32
+ 	SPF_FLAGS_HI, SPF_FLAGS_HI_OK,
+-	SPF_ADDR_HI, SPF_ADDR_HI_ABOVE, SPF_ADDR_HI_SAME,
+-#endif
++	SPF_ADDR_HI, SPF_ADDR_HI_ABOVE, SPF_ROOM_HI_NEG, SPF_ROOM_HI,
++	SPF_ROOM_HI_X, SPF_ADDR_LO, SPF_BORROW, SPF_ROOM_HI_LD,
++	SPF_ROOM_HI_ZERO, SPF_ROOM_HI_DEC, SPF_ROOM_HI_DEC_X,
++	SPF_LEN_HI, SPF_LEN_HI_ABOVE, SPF_LEN_HI_SAME,
++#else
+ 	SPF_ADDR, SPF_ADDR_OK,
++#endif
++	SPF_ROOM_LO_ADDR, SPF_ROOM_LO_NEG, SPF_ROOM_LO, SPF_ROOM_LO_X, SPF_LEN_LO, SPF_LEN_OK,
+ 	SPF_RECV_FD, SPF_RECV_FD_OK,
+ 	SPF_DENY, SPF_ALLOW, SPF_LEN
+ };
+@@ -327,21 +332,44 @@ static __always_inline long ptrace_filter_install(unsigned long stub_start,
+ 		[SPF_FLAGS_HI_OK] = SPF_JEQ(SPF_FLAGS_HI_OK, 0,
+ 					    SPF_ADDR_HI, SPF_DENY),
+ 
+-		/* mmap() and munmap(): the address is below the stub */
++		/* length <= stub_start - addr, including the low-word borrow. */
+ 		[SPF_ADDR_HI] = SPF_LD(SPF_ARG(0, 1)),
+ 		[SPF_ADDR_HI_ABOVE] = BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K,
+ 					       stub_start >> 32,
+ 					       SPF_J(SPF_ADDR_HI_ABOVE,
+ 						     SPF_DENY), 0),
+-		[SPF_ADDR_HI_SAME] = SPF_JEQ(SPF_ADDR_HI_SAME,
+-					     stub_start >> 32,
+-					     SPF_ADDR, SPF_ALLOW),
+-#endif
++		[SPF_ROOM_HI_NEG] = BPF_STMT(BPF_ALU | BPF_NEG, 0),
++		[SPF_ROOM_HI] = BPF_STMT(BPF_ALU | BPF_ADD | BPF_K, stub_start >> 32),
++		[SPF_ROOM_HI_X] = BPF_STMT(BPF_MISC | BPF_TAX, 0),
++		[SPF_ADDR_LO] = SPF_LD(SPF_ARG(0, 0)),
++		[SPF_BORROW] = BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K,
++					(unsigned int)stub_start, 0,
++					SPF_J(SPF_BORROW, SPF_LEN_HI)),
++		[SPF_ROOM_HI_LD] = BPF_STMT(BPF_MISC | BPF_TXA, 0),
++		[SPF_ROOM_HI_ZERO] = SPF_JEQ(SPF_ROOM_HI_ZERO, 0, SPF_DENY,
++					     SPF_ROOM_HI_DEC),
++		[SPF_ROOM_HI_DEC] = BPF_STMT(BPF_ALU | BPF_SUB | BPF_K, 1),
++		[SPF_ROOM_HI_DEC_X] = BPF_STMT(BPF_MISC | BPF_TAX, 0),
++		[SPF_LEN_HI] = SPF_LD(SPF_ARG(1, 1)),
++		[SPF_LEN_HI_ABOVE] = BPF_JUMP(BPF_JMP | BPF_JGT | BPF_X, 0,
++					      SPF_J(SPF_LEN_HI_ABOVE, SPF_DENY), 0),
++		[SPF_LEN_HI_SAME] = BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_X, 0, 0,
++					     SPF_J(SPF_LEN_HI_SAME, SPF_ALLOW)),
++#else
+ 		[SPF_ADDR] = SPF_LD(SPF_ARG(0, 0)),
+-		[SPF_ADDR_OK] = BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K,
++		[SPF_ADDR_OK] = BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K,
+ 					 (unsigned int)stub_start,
+-					 SPF_J(SPF_ADDR_OK, SPF_DENY),
+-					 SPF_J(SPF_ADDR_OK, SPF_ALLOW)),
++					 SPF_J(SPF_ADDR_OK, SPF_DENY), 0),
++#endif
++		[SPF_ROOM_LO_ADDR] = SPF_LD(SPF_ARG(0, 0)),
++		[SPF_ROOM_LO_NEG] = BPF_STMT(BPF_ALU | BPF_NEG, 0),
++		[SPF_ROOM_LO] = BPF_STMT(BPF_ALU | BPF_ADD | BPF_K,
++					 (unsigned int)stub_start),
++		[SPF_ROOM_LO_X] = BPF_STMT(BPF_MISC | BPF_TAX, 0),
++		[SPF_LEN_LO] = SPF_LD(SPF_ARG(1, 0)),
++		[SPF_LEN_OK] = BPF_JUMP(BPF_JMP | BPF_JGT | BPF_X, 0,
++					SPF_J(SPF_LEN_OK, SPF_DENY),
++					SPF_J(SPF_LEN_OK, SPF_ALLOW)),
+ 
+ 		/* recvmsg(): FD 0, the socket to the kernel */
+ 		[SPF_RECV_FD] = SPF_LD(SPF_ARG(0, 0)),

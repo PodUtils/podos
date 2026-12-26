@@ -1,0 +1,151 @@
+Subject: [PATCH] um: hostdev=: a call that the host has made is not made again
+
+An ioctl() of the host that waits is stopped by the kick of a TLB flush. The kernel made it
+again when it gave EINTR and no signal of the guest was there. But a driver can give EINTR
+after it has done a part of its work: the work was done two times, and a call with a time
+limit began its time again.
+
+The handler of the stub has SA_RESTART now. For a driver that allows a restart
+(-ERESTARTSYS) the host winds the call back, and only such a call and one that the host has
+not begun are made again. What the driver itself says goes to the program, EINTR too.
+
+The two steps that hand a waiting call over, and the two that take it back, are one step
+for this CPU now: no interrupt and no other task between them. A flush there waited for
+a state that only the interrupted task could write.
+
+Reproducer: "hostdevwait" of kernels/linux/boot/umlreview.c.
+
+---
+ arch/um/drivers/hostdev_kern.c  | 32 +++++++++++++++++++++++++-------
+ arch/um/kernel/skas/stub_exe.c  |  2 +-
+ arch/um/os-Linux/skas/process.c |  9 +++++++--
+ 3 files changed, 33 insertions(+), 10 deletions(-)
+
+diff --git a/arch/um/drivers/hostdev_kern.c b/arch/um/drivers/hostdev_kern.c
+index ba33443..694def2 100644
+--- a/arch/um/drivers/hostdev_kern.c
++++ b/arch/um/drivers/hostdev_kern.c
+@@ -820,14 +820,23 @@ static bool hostdev_new_fd(struct mm_id *id, struct hostdev_mm *hm, long ret)
+ static long hostdev_call(struct mm_id *id, int fd, unsigned int cmd, unsigned long arg, bool *made)
+ {
+ 	unsigned long quick = jiffies + 2;
++	unsigned long flags;
+ 	int ret;
+ 
+ 	*made = true;
+-	um_tlb_stub_sleeps(id);
++	/* A local flusher must see either the owner or the live handoff. */
++	preempt_disable();
++	local_irq_save(flags);
+ 	ret = os_stub_call_start(id, &current->thread.regs.regs, __NR_ioctl, fd, cmd, arg);
++	if (!ret) {
++		smp_store_release(&id->in_host_call, 2);
++		um_tlb_stub_sleeps(id);
++	}
++	local_irq_restore(flags);
++	preempt_enable();
+ 	if (ret)
+ 		return ret;
+-	smp_store_release(&id->in_host_call, 2);	/* um_host_call_over() */
++
+ 	/* A short call does not see a signal that is there already, as on the host */
+ 	ret = os_stub_call_wait(id, 50 * NSEC_PER_USEC);
+ 	while (!ret) {
+@@ -863,6 +872,7 @@ static long hostdev_ioctl(struct file *file, unsigned int cmd, unsigned long arg
+ 	struct mm_id *id;
+ 	unsigned int evictions, icmd = cmd;
+ 	unsigned long iarg = arg;
++	unsigned long flags;
+ 	u32 h[4];
+ 	long ret = -EFAULT;
+ 	int fd;
+@@ -902,6 +912,7 @@ static long hostdev_ioctl(struct file *file, unsigned int cmd, unsigned long arg
+ 		return -ENOMEM;
+ 	}
+ again:
++	ready = false;
+ 	evictions = READ_ONCE(mm->context.evictions);
+ 	if (evictions)
+ 		hostdev_uses_remap(u);
+@@ -927,22 +938,29 @@ again:
+ 			ret = hostdev_call(id, fd, cmd, arg, &made);
+ 			ready = true;
+ 		}
+-		WRITE_ONCE(id->in_host_call, 0);
++		/* Keep completion visible until flushers can see the even sequence. */
++		preempt_disable();
++		local_irq_save(flags);
+ 		um_tlb_stub_exit(id);
++		WRITE_ONCE(id->in_host_call, 0);
++		local_irq_restore(flags);
++		preempt_enable();
+ 	}
+ 	if (fd == STUB_TMP_FD)
+ 		mutex_unlock(&hm->lock);
+ 	if (ret > 0 && fd >= 0 && hostdev_new_fd(id, hm, ret))
+ 		ret = -EOPNOTSUPP;
+ 	exit_turnstile(id);
+-	if (ready && ret == -EINTR && READ_ONCE(id->pid) > 0) {
+-		if (!signal_pending(current)) {		/* the kick of a flush, or for a slot */
++	if (ready && !made) {
++		if (READ_ONCE(id->pid) <= 0) {
++			ret = -ESRCH;
++		} else if (signal_pending(current)) {
++			ret = ret == -EINTR ? -ERESTARTSYS : -ERESTARTNOINTR;
++		} else {
+ 			schedule_timeout_uninterruptible(1);
+ 			hostdev_uses_again(u);
+ 			goto again;
+ 		}
+-		/* The host has done nothing: the program must not see that */
+-		ret = made ? -ERESTARTSYS : -ERESTARTNOINTR;
+ 	}
+ 	if (!ready && fd >= 0 && READ_ONCE(id->pid) > 0 && tries++ < 50 && !fatal_signal_pending(current)) {
+ 		hostdev_uses_again(u);
+diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
+index 4b2a50e..a91237f 100644
+--- a/arch/um/kernel/skas/stub_exe.c
++++ b/arch/um/kernel/skas/stub_exe.c
+@@ -686,7 +686,7 @@ noinline static void real_init(void)
+ 		unsigned long long sa_mask;
+ 	} sa = {
+ 		/* Need to set SA_RESTORER (but the handler never returns) */
+-		.sa_flags = SA_ONSTACK | SA_NODEFER | SA_SIGINFO | 0x04000000,
++		.sa_flags = SA_ONSTACK | SA_NODEFER | SA_SIGINFO | SA_RESTART | 0x04000000,
+ 	};
+ 
+ #ifdef __x86_64__
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 52a4db9..9cd49c9 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -1163,6 +1163,8 @@ int os_stub_call_start(struct mm_id *mm_idp, struct uml_pt_regs *regs,
+ 
+ 	memcpy(gp, regs->gp, sizeof(gp));
+ 	regs->gp[HOST_IP] = STUB_ADDR(stub_host_call);
++	/* SYSCALL writes its return IP to RCX, even if Linux rewinds RIP. */
++	regs->gp[HOST_CX] = 0;
+ 	regs->gp[HOST_AX] = nr;
+ 	regs->gp[HOST_DI] = a1;
+ 	regs->gp[HOST_SI] = a2;
+@@ -1205,7 +1207,10 @@ int os_stub_call_wait(struct mm_id *mm_idp, long nsec)
+ 	return __READ_ONCE(mm_idp->pid) < 0 || os_stub_gone(mm_idp) ? -ESRCH : 0;
+ }
+ 
+-/* MADE: false when the signal came first, and the host has done nothing */
++/*
++ * With no completed result, return 0 for a kick before entry or -EINTR
++ * for a syscall the host rewound for restart.
++ */
+ long os_stub_call_result(struct mm_id *mm_idp, _Bool *made)
+ {
+ 	struct stub_data *d = (void *)mm_idp->stack;
+@@ -1221,7 +1226,7 @@ long os_stub_call_result(struct mm_id *mm_idp, _Bool *made)
+ 	if (ip != STUB_ADDR(stub_host_call))
+ 		return -EIO;
+ 	*made = 0;
+-	return -EINTR;
++	return mc->gregs[REG_RCX] == STUB_ADDR(stub_host_call_end) ? -EINTR : 0;
+ }
+ #endif
+ 

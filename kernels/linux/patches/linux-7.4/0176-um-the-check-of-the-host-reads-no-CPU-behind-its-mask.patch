@@ -1,0 +1,33 @@
+Subject: [PATCH] um: the check of the host reads no CPU behind its mask
+
+read_limits() asked the host for the CPUs of this process, and divided the answer by
+sizeof(long), which has no sign. When the host refuses sched_getaffinity(), the answer
+is -1, and the loop went far behind the mask of 128 words: the kernel could end at its
+start with no line. A refused call counts as one CPU now, as it was meant.
+
+Reproducer: the line "no-affinity" of kernels/linux/boot/hostrows.txt.
+
+---
+ arch/um/os-Linux/hostcheck.c | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
+index 9420f38..230d3cf 100644
+--- a/arch/um/os-Linux/hostcheck.c
++++ b/arch/um/os-Linux/hostcheck.c
+@@ -245,8 +245,13 @@ static void __init read_limits(void)
+ 
+ 	/* raw: this name is also a function of the kernel */
+ 	n = syscall(__NR_sched_getaffinity, 0, sizeof(mask), mask);
+-	for (i = 0; i < (long)(n / sizeof(long)); i++)
+-		host_affinity += __builtin_popcountl(mask[i]);
++	host_affinity = 0;
++	if (n > 0) {
++		if (n > (long)sizeof(mask))
++			n = sizeof(mask);
++		for (i = 0; i < n / (long)sizeof(mask[0]); i++)
++			host_affinity += __builtin_popcountl(mask[i]);
++	}
+ 	if (host_affinity < 1)
+ 		host_affinity = 1;
+ 	for_each_cgroup("cpu", cgroup_cpu);

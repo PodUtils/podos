@@ -1,0 +1,101 @@
+Subject: [PATCH] um: the start takes the mode that the check of the host has chosen
+
+With seccomp=auto the check of the host takes ptrace mode when the host refuses a thing
+that only seccomp mode needs. The start of the kernel then tried seccomp mode once more
+by its own test. It takes what the check has chosen now.
+
+seccomp=never beside seccomp=on or seccomp=auto ends the kernel. It did not when
+seccomp=off stood behind the two. The words are compared when they are read.
+
+What stays: seccomp=auto on a host with room for 3 processes only ends with "um: host:
+processes" and exit code 15. Ptrace mode would start there, and the guest would then
+panic, for its first program can start no other one.
+
+Reproducer: mode_words of kernels/linux/boot/umlmodes.sh.
+
+---
+ arch/um/include/shared/os.h  |  1 +
+ arch/um/os-Linux/hostcheck.c |  6 ++++++
+ arch/um/os-Linux/start_up.c  | 12 ++++++++----
+ 3 files changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+index 85d55ab..8fd7eed 100644
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -213,6 +213,7 @@ extern int os_seccomp_never(void);
+ 
+ /* hostcheck.c */
+ extern void os_host_check(int ncpus_given);
++extern int os_host_uses_seccomp(void);
+ extern void os_host_first(int argc, char **argv);
+ extern int os_host_cpus(void);
+ extern void __attribute__((noreturn)) os_refuse(int code, const char *need, const char *fmt, ...)
+diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
+index 230d3cf..619a118 100644
+--- a/arch/um/os-Linux/hostcheck.c
++++ b/arch/um/os-Linux/hostcheck.c
+@@ -493,6 +493,11 @@ static int __init need_cpu(void)
+ 
+ static int uml_seccomp_mode __initdata;
+ 
++int __init os_host_uses_seccomp(void)
++{
++	return uml_seccomp_mode;
++}
++
+ static int __init need_tasks(void)
+ {
+ 	int pids[FEW_INPROC], n, i, err = 0, few = uml_seccomp_mode ? FEW_SECCOMP : FEW_PTRACE;
+@@ -794,6 +799,7 @@ void __init os_host_check(int ncpus_given)
+ 			continue;
+ 		if (seccomp == 1 && mode == MODE_SECCOMP && !(needs[i].modes & MODE_PTRACE)) {
+ 			mode = MODE_PTRACE;	/* seccomp=auto: from the first need again */
++			uml_seccomp_mode = 0;
+ 			i = -1;
+ 			continue;
+ 		}
+diff --git a/arch/um/os-Linux/start_up.c b/arch/um/os-Linux/start_up.c
+index 7ad6dd4..924d951 100644
+--- a/arch/um/os-Linux/start_up.c
++++ b/arch/um/os-Linux/start_up.c
+@@ -424,6 +424,7 @@ void  __init get_host_cpu_features(
+ 
+ static int seccomp_config __initdata;
+ static int seccomp_never __initdata;
++static int seccomp_requested __initdata;
+ 
+ static int __init uml_seccomp_config(char *line, int *add)
+ {
+@@ -441,6 +442,12 @@ static int __init uml_seccomp_config(char *line, int *add)
+ 		fatal("Invalid seccomp option '%s', expected on/auto/off/never\n",
+ 		      line);
+ 
++	if (seccomp_config)
++		seccomp_requested = seccomp_config;
++	if (seccomp_never && seccomp_requested)
++		fatal("um: seccomp=never: this guest must not run in seccomp mode, but seccomp=%s asks for it\n",
++		      seccomp_requested == 2 ? "on" : "auto");
++
+ 	return 0;
+ }
+ 
+@@ -450,9 +457,6 @@ static int __init uml_seccomp_config(char *line, int *add)
+  */
+ int __init os_seccomp_wanted(void)
+ {
+-	if (seccomp_never && seccomp_config)
+-		fatal("um: seccomp=never: this guest must not run in seccomp mode, but seccomp=%s asks for it\n",
+-		      seccomp_config == 2 ? "on" : "auto");
+ 	return seccomp_config;
+ }
+ 
+@@ -494,7 +498,7 @@ void __init os_early_checks(void)
+ 
+ 	/* os_host_check() has tried each thing one time before this */
+ 	if (seccomp_config) {
+-		if (init_seccomp()) {
++		if (os_host_uses_seccomp() && init_seccomp()) {
+ 			using_seccomp = 1;
+ 			return;
+ 		}

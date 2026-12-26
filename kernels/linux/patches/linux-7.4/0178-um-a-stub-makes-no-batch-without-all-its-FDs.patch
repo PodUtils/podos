@@ -1,0 +1,155 @@
+Subject: [PATCH] um: a stub makes no batch without all its FDs
+
+The kernel sends the FDs of a batch of mmap() calls over a socket and then lets the stub
+go on. When the send failed, it wrote a line and let the stub go on all the same. The stub
+took FDs that it had not got as FD 0, which is that socket. A failed send ends the task
+now before the stub runs, and a stub that gets fewer FDs than the batch has, or a message
+that was cut, ends.
+
+gVisor tells the length of the control data without the padding, so the stub asks for
+CMSG_LEN() of the FDs, not for CMSG_SPACE().
+
+---
+ arch/um/kernel/skas/stub.c      | 20 +++++++++++++-------
+ arch/um/os-Linux/internal.h     |  2 +-
+ arch/um/os-Linux/skas/mem.c     |  9 +++++++--
+ arch/um/os-Linux/skas/process.c | 21 ++++++++++++---------
+ 4 files changed, 33 insertions(+), 19 deletions(-)
+
+diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
+index d332087..6e1fb81 100644
+--- a/arch/um/kernel/skas/stub.c
++++ b/arch/um/kernel/skas/stub.c
+@@ -142,9 +142,14 @@ static __always_inline long run_batch(struct stub_data *d)
+ 	struct cmsghdr *fd_msg;
+ 	int *fd_map = NULL;
+ 	int num_fds = 0;
++	unsigned int expected = d->syscall_fd_num;
+ 	long res;
+ 
+-	if (d->syscall_fd_num) {
++	if (expected) {
++		size_t bytes = expected * sizeof(int);
++
++		if (expected > STUB_MAX_FDS)
++			stub_syscall1(__NR_exit_group, 1);
+ 		/* Read passed FDs */
+ 		do {
+ 			res = stub_syscall3(__NR_recvmsg,
+@@ -152,15 +157,16 @@ static __always_inline long run_batch(struct stub_data *d)
+ 					    (unsigned long)&msghdr, 0);
+ 		} while (res == -EINTR);
+ 
+-		/* We should never have a receive error (other than -EAGAIN) */
+-		if (res < 0 && res != -EAGAIN)
++		fd_msg = msghdr.msg_control;
++		if (res != 1 || (msghdr.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) ||
++		    msghdr.msg_controllen < CMSG_LEN(bytes) ||
++		    fd_msg->cmsg_level != SOL_SOCKET ||
++		    fd_msg->cmsg_type != SCM_RIGHTS ||
++		    fd_msg->cmsg_len != CMSG_LEN(bytes))
+ 			stub_syscall1(__NR_exit_group, 1);
+ 
+-		/* Receive the FDs */
+-		fd_msg = msghdr.msg_control;
+ 		fd_map = (void *)CMSG_DATA(fd_msg);
+-		if (res == iov.iov_len && msghdr.msg_controllen > sizeof(struct cmsghdr))
+-			num_fds = (fd_msg->cmsg_len - CMSG_LEN(0)) / sizeof(int);
++		num_fds = expected;
+ 	}
+ 
+ 	/* Try running queued syscalls. */
+diff --git a/arch/um/os-Linux/internal.h b/arch/um/os-Linux/internal.h
+index 4b6d039..4921006 100644
+--- a/arch/um/os-Linux/internal.h
++++ b/arch/um/os-Linux/internal.h
+@@ -28,7 +28,7 @@ int os_signals_pending(void);
+  */
+ extern __thread int userspace_wait;
+ int wait_stub_done(int pid);
+-void send_stub_fds(struct mm_id *mm_idp);
++int send_stub_fds(struct mm_id *mm_idp);
+ int wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys);
+ 
+ /*
+diff --git a/arch/um/os-Linux/skas/mem.c b/arch/um/os-Linux/skas/mem.c
+index 3d809ee..c75f836 100644
+--- a/arch/um/os-Linux/skas/mem.c
++++ b/arch/um/os-Linux/skas/mem.c
+@@ -110,7 +110,11 @@ static inline long do_syscall_stub(struct mm_id *mm_idp)
+ 			      __func__, -n);
+ 		}
+ 
+-		send_stub_fds(mm_idp);
++		if (send_stub_fds(mm_idp)) {
++			os_sigkill(pid);	/* the batch is lost: no guest code may run behind it */
++			err = -ESRCH;
++			goto gone;
++		}
+ 		err = os_ptrace(PTRACE_CONT, pid, 0, 0);
+ 		if (err && errno == ESRCH) {
+ 			err = -ESRCH;
+@@ -251,7 +255,8 @@ static int get_stub_fd(struct mm_id *mm_idp, int fd)
+ 	}
+ 
+ 	/* FD map full or no syscall space available, continue after flush */
+-	do_syscall_stub(mm_idp);
++	if (do_syscall_stub(mm_idp))
++		return 0;	/* this FD is for a call that nobody makes */
+ 	mm_idp->syscall_fd_map[0] = fd;
+ 	mm_idp->syscall_fd_num = 1;
+ 
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+index 7903c80..52a4db9 100644
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -166,10 +166,9 @@ bad_wait:
+ 
+ /*
+  * Pass the FDs of the next batch to the stub over its socket. The stub closes
+- * them after the batch. Both modes use this. A failure is not silent: the batch
+- * then has no FDs, and its first mmap() fails.
++ * them after the batch. A failed send must leave the stub stopped.
+  */
+-void send_stub_fds(struct mm_id *mm_idp)
++int send_stub_fds(struct mm_id *mm_idp)
+ {
+ 	const char byte = 0;
+ 	struct iovec iov = {
+@@ -190,7 +189,7 @@ void send_stub_fds(struct mm_id *mm_idp)
+ 
+ 	((struct stub_data *)mm_idp->stack)->syscall_fd_num = mm_idp->syscall_fd_num;
+ 	if (!mm_idp->syscall_fd_num)
+-		return;
++		return 0;
+ 
+ 	msgh.msg_control = ctrl.data;
+ 	msgh.msg_controllen = CMSG_SPACE(fds_size);
+@@ -200,10 +199,13 @@ void send_stub_fds(struct mm_id *mm_idp)
+ 	cmsg->cmsg_len = CMSG_LEN(fds_size);
+ 	memcpy(CMSG_DATA(cmsg), mm_idp->syscall_fd_map, fds_size);
+ 
+-	CATCH_EINTR(n = syscall(__NR_sendmsg, mm_idp->sock, &msgh, 0));
+-	if (n != sizeof(byte))
+-		printk(UM_KERN_ERR "%s : sendmsg failed, errno = %d\n",
+-		       __func__, errno);
++	CATCH_EINTR(n = syscall(__NR_sendmsg, mm_idp->sock, &msgh, MSG_NOSIGNAL));
++	if (n == sizeof(byte))
++		return 0;
++
++	n = n < 0 ? -errno : -EIO;
++	printk(UM_KERN_ERR "%s: sendmsg failed: %d\n", __func__, n);
++	return n;
+ }
+ 
+ /* 0, or -ESRCH: the stub is gone, see wait_stub_done() */
+@@ -217,7 +219,8 @@ int wait_stub_done_seccomp(struct mm_id *mm_idp, int running, int wait_sigsys)
+ 		const struct timespec look = { .tv_nsec = 200 * 1000 * 1000 };
+ 
+ 		if (!running) {
+-			send_stub_fds(mm_idp);
++			if (send_stub_fds(mm_idp))
++				goto out_kill;
+ 
+ 			data->signal = 0;
+ 			__atomic_store_n(&data->futex, FUTEX_IN_CHILD,

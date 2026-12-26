@@ -8,6 +8,8 @@
 // (FUTEX_WAKE of a shared futex takes it over), so that the move needs a page
 // table for it. A cgroup with little room lets that fail: the program is not to
 // be ended for it (oom_score_adj -1000).
+//
+// The second part: the host itself refuses to move the memory (patch inproc/0158).
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -77,9 +79,47 @@ static int mover(void)
 	return guest || lost;
 }
 
+// The host refuses the move: the process has as many mappings as it may have (vm.max_map_count). A page with another permission beside each page makes
+// them. The limit of the guest is higher, so the host says no first, and mremap() needs more room than mprotect().
+static int refused(void)
+{
+	const int rw = PROT_READ | PROT_WRITE, priv = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
+	const long many = 70000;
+	char *p = mmap(NULL, 64 * PG, rw, priv, -1, 0), *to = mmap(NULL, 64 * PG, PROT_NONE, priv, -1, 0), *m, *r = MAP_FAILED;
+	long i, lost = 0;
+
+	if (p == MAP_FAILED || to == MAP_FAILED || put("/proc/sys/vm/max_map_count", "200000"))
+		return 2;
+	m = mmap(NULL, many * PG, rw, priv, -1, 0);
+	if (m == MAP_FAILED)
+		return 2;
+	for (i = 0; i < 64; i++)
+		*(volatile long *)(p + i * PG) = ~i;
+	for (i = 0; i < many / 2; i++) {
+		if (mprotect(m + 2 * i * PG, PG, PROT_READ))
+			break;
+		if (i < 32000 || i % 2)
+			continue;
+		r = mremap(p, 64 * PG, 64 * PG, MREMAP_MAYMOVE | MREMAP_FIXED, to);
+		if (r == MAP_FAILED)
+			break;
+		for (int k = 0; k < 64; k++)
+			lost += *(volatile long *)(r + k * PG) != ~k;
+		if (lost)
+			break;
+		to = p;
+		p = r;
+	}
+	if (r == MAP_FAILED)
+		for (int k = 0; k < 64; k++)
+			lost += *(volatile long *)(p + k * PG) != ~k;
+	printf("podos-boot: moveback: with %ld mappings mremap() %s; %ld of 64 pages are lost\n", 2 * i, r == MAP_FAILED ? "fails" : "is done", lost);
+	return lost != 0;
+}
+
 int moveback_check(void)
 {
-	int st = -1;
+	int st = -1, err = -1;
 	pid_t p;
 
 	mkdir(CG, 0755);
@@ -97,5 +137,15 @@ int moveback_check(void)
 	rmdir(CG "/moveback");
 	if (st)
 		printf("podos-boot: moveback: fail: status %#x\n", st);
-	return st != 0;
+	fflush(stdout);
+	p = fork();
+	if (p == 0) {
+		err = refused();
+		fflush(stdout);
+		_exit(err);
+	}
+	waitpid(p, &err, 0);
+	if (err)
+		printf("podos-boot: moveback: fail: a refused move: status %#x\n", err);
+	return st || err;
 }

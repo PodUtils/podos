@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: 0BSD
 # Writes on hostfs while the name, the length or the place of the file on the host
-# changes, or the host refuses them (T-270, T-271, T-274, patches 0180 to 0182;
+# changes, or the host refuses them (T-270, T-271, T-274, patches 0180 to 0184;
 # hostwrite-init.c, hostwrite-user.py).
 #
 #   kernels/linux/boot/hostwrite.sh NAME IMAGE WORKDIR ZIG [WORD ...]
@@ -63,10 +63,12 @@ boot_error() {
 boot_edges() {
 	begin edges
 	head -c 8192 /dev/zero | tr '\0' h >"$d/share/edge"
+	printf out >"$d/share/out"
 	start mode=edges
 	user add & k=$!
 	ends || fail "edges: exit $rc"
 	wait "$k" || fail "edges: the host added no line"
+	[ "$(cat "$d/out")" = out ] || fail "edges: the guest wrote to a file outside the share"
 }
 
 boot_names() {

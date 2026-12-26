@@ -1,0 +1,313 @@
+Subject: [PATCH] um: inproc: the guard blames nobody for what it does not know
+
+Three places of the memory guard could end a program that had taken nothing new:
+
+- The mark of what the kernel has moves up in each count, and the walk that says who
+  has it (0161) comes once in 1 to 10 s, and not at all below 64 MiB. What a program had put
+  into a pipe between the two was its growth at the next shortage. Now nobody who was
+  there at the mark is blamed for as much as the kernel had grown between the two. A walk
+  that ends in the middle of a program does not take the part for the whole, and it looks
+  at its time after 256 files, not at each number that divides by 256.
+- In a crowd each forked program of the session with one page of growth could go (0160).
+  Now this is so in the family of the one that was chosen: what forks have made of
+  one program. Others of the session go with half of its growth, as before 0160.
+- A look at what programs share was whole although one of them gave no answer, and it
+  could take the answer of a look that was broken off (0163). Now it is not whole, each look
+  has its own number, and after the second that such a look can take, the guard asks
+  the host first whether it still has too little.
+
+The first line of /proc/inproc_memory never has a half of a name in it.
+
+What stays as it is: what waits in a socket to be read counts for who has the socket, for
+only his end gives it back; and one round has no limit but the memory that is missing: with
+1024 a fork bomb came back.
+
+Reproducer: "heldidle" of kernels/linux/boot/check-guard.sh.
+
+---
+ arch/um/inproc/held.c   | 24 +++++++++++++++-----
+ arch/um/inproc/held.h   |  2 +-
+ arch/um/inproc/memory.c | 58 ++++++++++++++++++++++++++++++++++++-------------
+ 3 files changed, 62 insertions(+), 22 deletions(-)
+
+diff --git a/arch/um/inproc/held.c b/arch/um/inproc/held.c
+index 7e65f0b..8df6e6d 100644
+--- a/arch/um/inproc/held.c
++++ b/arch/um/inproc/held.c
+@@ -57,13 +57,14 @@ static unsigned long um_held_file(struct file *file)
+ static unsigned long um_held_by(struct task_struct *t, u64 end)
+ {
+ 	unsigned long pages = 0;
+-	unsigned int fd = 0;
++	unsigned int fd = 0, seen = 0;
+ 	struct file *file;
+ 
+ 	while ((file = fget_task_next(t, &fd))) {
+ 		pages += um_held_file(file);
+ 		fput(file);
+-		if (!(++fd & 255)) {
++		fd++;
++		if (!(++seen & 255)) {	/* the files, and not their numbers: these can be far apart */
+ 			if (ktime_get_ns() > end)
+ 				break;
+ 			cond_resched();
+@@ -94,6 +95,7 @@ static struct task_struct *um_held_next(int *nr)
+ void um_held_forget(void)
+ {
+ 	um_nr_held_marks = 0;
++	um_held_reached = INT_MAX;
+ }
+ 
+ void um_held_mark(void)
+@@ -118,6 +120,11 @@ void um_held_mark(void)
+ 		if (!t)
+ 			break;
+ 		pages = um_held_by(t, end);
++		if (ktime_get_ns() > end) {	/* in the middle of this one, perhaps */
++			um_held_reached = task_pid_nr(t) - 1;
++			put_task_struct(t);
++			break;
++		}
+ 		if (pages >= UM_HELD_SOME)
+ 			um_held_marks[n++] = (struct um_held_mark){ .pid = task_pid_nr(t), .born = t->start_time, .pages = pages };
+ 		put_task_struct(t);
+@@ -132,8 +139,11 @@ void um_held_mark(void)
+ /*
+  * Who has most of what is new, with a hold on it, and how much that is in *most. NULL when it is not to be explained by this: all together
+  * have less than half of it, or nobody a quarter. Then it is other memory of the kernel, and to end somebody would give nothing back.
++ *
++ * The mark of the kernel can be younger than the last walk. BEFORE: by how much the kernel had grown between the two. Nobody knows who took that, and it
++ * is not new: so nobody who was there at the mark is blamed for that much.
+  */
+-struct task_struct *um_held_pick(unsigned long growth, unsigned long *most)
++struct task_struct *um_held_pick(unsigned long growth, unsigned long before, u64 marked, unsigned long *most)
+ {
+ 	unsigned long sum = 0, best = 0, best_weight = 0;
+ 	u64 end = ktime_get_ns() + UM_HELD_BUDGET;
+@@ -147,10 +157,12 @@ struct task_struct *um_held_pick(unsigned long growth, unsigned long *most)
+ 		for (i = 0; i < um_nr_held_marks; i++)
+ 			if (um_held_marks[i].pid == task_pid_nr(t) && um_held_marks[i].born == t->start_time)
+ 				break;
+-		if (i < um_nr_held_marks)
++		if (task_pid_nr(t) > um_held_reached && t->start_time < um_held_when)
++			pages = 0;		/* it was there already, and nobody knows what it had: a mark is of a walk before the last */
++		else if (i < um_nr_held_marks)
+ 			pages -= min(pages, um_held_marks[i].pages);
+-		else if (task_pid_nr(t) > um_held_reached && t->start_time < um_held_when)
+-			pages = 0;		/* it was there already, and nobody knows what it had */
++		if (t->start_time < marked)
++			pages -= min(pages, before);
+ 		sum += pages;
+ 		weight = adj < 0 ? pages - pages * -adj / 1000 : pages;
+ 		if (weight > best_weight && !is_global_init(t) && adj != OOM_SCORE_ADJ_MIN) {
+diff --git a/arch/um/inproc/held.h b/arch/um/inproc/held.h
+index 26c6516..5fe1318 100644
+--- a/arch/um/inproc/held.h
++++ b/arch/um/inproc/held.h
+@@ -7,6 +7,6 @@ struct task_struct;
+ 
+ void um_held_mark(void);	/* what each has now is nobody's growth */
+ void um_held_forget(void);	/* nobody has much */
+-struct task_struct *um_held_pick(unsigned long growth, unsigned long *most);
++struct task_struct *um_held_pick(unsigned long growth, unsigned long before, u64 marked, unsigned long *most);
+ 
+ #endif
+diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
+index 8561ea0..57b8370 100644
+--- a/arch/um/inproc/memory.c
++++ b/arch/um/inproc/memory.c
+@@ -450,13 +450,17 @@ static unsigned long um_exact_part(int nr, bool large)
+ 	static struct um_ask ask[UM_ASK_MOST];	/* the guard's thread alone, and that of UM_EYE_EXACT until it is done */
+ 	static u32 quick_of[UM_ASK_MOST], exact_of[UM_ASK_MOST];
+ 	static struct um_pid_job job;
+-	bool broken = false, busy = um_eye_busy(UM_EYE_EXACT);
++	bool broken = false, missed = false, busy = um_eye_busy(UM_EYE_EXACT);
+ 	u64 start, moved;
+ 	unsigned long all = 0, alone = 0, quick = 0, exact = 0, shared, by_part = 0, by_amount = 0;
+ 	u64 off = 0;
+ 	int i, k, n = 0, done, asked = 0, forked = 0, last = 0;	/* last: the one in the table with the largest key, once it is full */
+ 
+ 	um_error[large] = 0;
++	if (large) {
++		um_share_look = 0;
++		um_share_looks = um_share_looks + 1 ?: 1;	/* what a look leaves behind that was broken off is not taken for one of the next */
++	}
+ 	for (i = 0; i < nr; i++) {
+ 		u32 key;
+ 
+@@ -492,8 +496,6 @@ static unsigned long um_exact_part(int nr, bool large)
+ 	}
+ 	sort(ask, n, sizeof(*ask), um_ask_order, NULL);
+ 	job = (struct um_pid_job){ .list = ask, .nr = n, .least = um_ask_least[large], .budget = large || um_share_all ? UM_SHARE_BUDGET : UM_EXACT_BUDGET, .exact = true };
+-	if (large)
+-		um_share_look = 0;
+ 	um_eye_ask(UM_EYE_EXACT, um_see_pids, &job);
+ 	moved = start = ktime_get_ns();
+ 	done = 0;
+@@ -517,19 +519,21 @@ static unsigned long um_exact_part(int nr, bool large)
+ 	}
+ 	done = smp_load_acquire(&job.done);
+ 	for (k = 0; k < done && !broken; k++) {
+-		if (ask[k].pages == U32_MAX)
++		if (ask[k].pages == U32_MAX) {
++			missed |= READ_ONCE(um_looks[ask[k].i].mm->context.hp) != NULL;	/* else it has ended */
+ 			continue;
++		}
+ 		quick_of[asked] = um_looks[ask[k].i].pages;
+ 		exact_of[asked] = min(ask[k].pages, quick_of[asked]);
+ 		quick += quick_of[asked];
+ 		if (large) {
+ 			WRITE_ONCE(um_looks[ask[k].i].mm->context.share, exact_of[asked]);
+-			WRITE_ONCE(um_looks[ask[k].i].mm->context.share_look, um_share_looks + 1);
++			WRITE_ONCE(um_looks[ask[k].i].mm->context.share_look, um_share_looks);
+ 		}
+ 		exact += exact_of[asked++];
+ 	}
+-	if (large && !broken && done == n && n == forked)
+-		um_share_look = ++um_share_looks;
++	if (large && !broken && !missed && done == n && n == forked)
++		um_share_look = um_share_looks;
+ 	if (!quick || broken)
+ 		return alone + all;
+ 	shared = (quick - exact) / asked;
+@@ -720,19 +724,26 @@ static unsigned long um_kernel_pages(void)
+ static unsigned long um_kernel_mark, um_kernel_first;	/* when the host last had its reserve; the least that it ever had */
+ static unsigned long um_kernel_count;			/* at the last count */
+ 
++static unsigned long um_kernel_before;			/* how much of the mark has come after the last walk (um_held_pick()) */
++static u64 um_kernel_marked;				/* when, as task->start_time */
++
+ static void um_mark_kernel(void)
+ {
+-	static unsigned long walked;
++	static unsigned long walked, at;
+ 	unsigned long now = um_kernel_pages();
+ 
+ 	um_kernel_first = um_kernel_first ? min(um_kernel_first, now) : now;
+ 	um_kernel_mark = now;
++	um_kernel_marked = ktime_get_ns();
+ 	if (now < um_kernel_first + UM_KERNEL_SOME) {
+ 		um_held_forget();
++		at = um_kernel_first;
+ 	} else if (!walked || time_after(jiffies, walked + (um_host_avail < 4 * um_host_low() ? HZ : 10 * HZ))) {
+ 		um_held_mark();
+ 		walked = jiffies | 1;
++		at = now;
+ 	}
++	um_kernel_before = now - min(now, at);
+ }
+ 
+ /*
+@@ -1370,6 +1381,7 @@ static bool um_wait_victim(void)
+ static struct task_struct *um_oom_pick;	/* under oom_lock */
+ static long um_oom_amount;
+ static bool um_oom_grown;		/* it was chosen because it has grown */
++static u32 um_oom_family;		/* the family of the one that was chosen (context.family): it can have no mm any more when the others of it go */
+ static bool um_oom_unsure;		/* it is a forked one, by its size only: not all large ones were asked what they share */
+ static bool um_oom_crowd;		/* it is one of a crowd: the others of its session can go with it */
+ static long um_oom_frees;		/* what comes back when it ends: all that it has, or only the growth when some may be shared */
+@@ -1625,6 +1637,7 @@ static struct task_struct *um_pick(long growth, long lack)
+ 			if (weight >= best) {		/* of two that share, the child: it comes later */
+ 				best = weight;
+ 				um_oom_amount = has[how];
++				um_oom_family = READ_ONCE(p->mm->context.family);
+ 				if (how == CROWD || how == FORKED)
+ 					um_oom_frees = um_crowd_frees(has[SHARED], has[CROWD], has[SIZE]);
+ 				else
+@@ -1687,6 +1700,7 @@ next:
+  * reads it while it is written sees that by the end of the line.
+  */
+ static char um_last_ended[TASK_COMM_LEN + 32] = "-";
++static DEFINE_SPINLOCK(um_last_lock);		/* a reader sees a whole name, with no blank in it */
+ 
+ /* The victims that are there already: a limit of a container in the guest makes some too */
+ static int um_old_victims[64], um_nr_old_victims;
+@@ -1711,16 +1725,19 @@ static void um_note_ended(void)
+ 	rcu_read_lock();
+ 	for_each_process(t)
+ 		if (tsk_is_oom_victim(t)) {
+-			char *p = um_last_ended;
++			char name[sizeof(um_last_ended)], *p = name;
+ 
+ 			for (i = 0; i < um_nr_old_victims && um_old_victims[i] != task_pid_nr(t); i++)
+ 				;
+ 			if (i < um_nr_old_victims)
+ 				continue;
+-			snprintf(um_last_ended, sizeof(um_last_ended), "%d:%s", task_pid_nr(t), t->comm);
++			snprintf(name, sizeof(name), "%d:%s", task_pid_nr(t), t->comm);
+ 			for (; *p; p++)
+ 				if (*p <= ' ' || *p > '~')
+ 					*p = '_';
++			spin_lock(&um_last_lock);
++			strscpy(um_last_ended, name);
++			spin_unlock(&um_last_lock);
+ 			break;
+ 		}
+ 	rcu_read_unlock();
+@@ -1729,8 +1746,13 @@ static void um_note_ended(void)
+ /* The line for programs: in the file for the host, and the first one of /proc/inproc_memory. The keys and their order stay */
+ static int um_state_line(char *line, int size, const char *state)
+ {
++	char last[sizeof(um_last_ended)];
++
++	spin_lock(&um_last_lock);
++	strscpy(last, um_last_ended);
++	spin_unlock(&um_last_lock);
+ 	return scnprintf(line, size, "state=%s host_mib=%lu reserve_mib=%lu guest_mib=%lu ended=%lu last=%s", state, READ_ONCE(um_host_avail) >> (20 - PAGE_SHIFT),
+-			 um_host_low() >> (20 - PAGE_SHIFT), (um_guest_used() + READ_ONCE(um_private_sum)) >> (20 - PAGE_SHIFT), um_nr_ooms, um_last_ended);
++			 um_host_low() >> (20 - PAGE_SHIFT), (um_guest_used() + READ_ONCE(um_private_sum)) >> (20 - PAGE_SHIFT), um_nr_ooms, last);
+ }
+ 
+ static void um_tell_host(const char *state)
+@@ -1800,7 +1822,7 @@ static long um_crowd_part(struct task_struct *t, struct task_struct *first, stru
+ {
+ 	struct task_struct *p;
+ 	long has, size;
+-	bool forked, go;
++	bool forked, kin, go;
+ 
+ 	if (!id || t == first || is_global_init(t) || task_session(t) != id || t->signal->oom_score_adj < 0 || um_ends(t))
+ 		return 0;
+@@ -1808,10 +1830,11 @@ static long um_crowd_part(struct task_struct *t, struct task_struct *first, stru
+ 	if (!p)
+ 		return 0;
+ 	forked = READ_ONCE(p->mm->context.forked);
++	kin = um_oom_family && READ_ONCE(p->mm->context.family) == um_oom_family;
+ 	has = um_grown_since(p->mm);
+ 	size = get_mm_counter_sum(p->mm, MM_ANONPAGES) + get_mm_counter_sum(p->mm, MM_SWAPENTS);
+ 	go = !in_vfork(p) && !mm_flags_test(MMF_OOM_SKIP, p->mm) &&
+-	     (forked && (t->flags & PF_FORKNOEXEC) ? has > 0 || (size >= least && !um_family_judged(p->mm, size)) : has >= half);
++	     (forked && kin && (t->flags & PF_FORKNOEXEC) ? has > 0 || (size >= least && !um_family_judged(p->mm, size)) : has >= half);
+ 	task_unlock(p);
+ 	return go ? max(um_crowd_frees(forked, has, size), 1L) : 0;
+ }
+@@ -1884,6 +1907,11 @@ static void um_end_for_host(unsigned long growth)
+ 		put_task_struct(pick);
+ 		um_share_all = true;
+ 		um_private_look(true);
++		um_host_look();		/* a program of the host can have ended in this second */
++		low = um_host_low();
++		if (um_host_hard + low / 16 >= low)
++			return;
++		lack = low - um_host_hard;
+ 		pick = um_pick(growth, lack);
+ 	}
+ 	if (!pick)
+@@ -1925,7 +1953,7 @@ static void um_end_holder(unsigned long growth)
+ 	um_host_look();
+ 	if (um_host_hard + um_host_low() / 16 >= um_host_low())
+ 		return;
+-	pick = um_held_pick(growth, &most);
++	pick = um_held_pick(growth, um_kernel_before, um_kernel_marked, &most);
+ 	if (!pick)
+ 		return;
+ 	pr_err("um-memory: %s[%d] has filled pipes or sockets with %lu MiB since the host is short\n", pick->comm, task_pid_nr(pick), most >> (20 - PAGE_SHIFT));
+@@ -2618,7 +2646,7 @@ static int um_memory_thread(void *unused)
+ 			held -= min(held, um_kernel_mark);
+ 			if (held > least && um_marked && um_host_hard + low / 16 < low && (last || guest > UM_FLOOR) && !(grew && growth > held)) {
+ 				unsigned long most;
+-				struct task_struct *t = um_held_pick(held, &most);
++				struct task_struct *t = um_held_pick(held, um_kernel_before, um_kernel_marked, &most);
+ 
+ 				if (t)
+ 					put_task_struct(t);

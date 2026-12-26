@@ -77,4 +77,5 @@ kill-memfd     | - | memfd,kill | - | 14:memory-file | 14:memory-file | 14:memor
 kill-ptrace    | - | ptrace,kill | - | ok | ok | 14:ptrace
 kill-seccomp   | - | seccomp-filter,kill | - | ok | 14:seccomp-filter | ok:UML untrusted code: no, the host refuses
 affinity       | - | sched-setaffinity | - | ok | ok | ok
+no-affinity    | - | sched-getaffinity | hi.small=1 | ok | ok | ok
 personality    | - | personality | - | ok | ok | ok

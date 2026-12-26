@@ -20,10 +20,12 @@ Changes since `podos-20261225-8e8451e`.
   grew on a share.
 * **Damaged files: the host replaced a file that the guest had open** (log rotation, an
   editor), and the guest then wrote into the new file, over its bytes. Also a single file
-  that is mounted into a container. Each UML kernel. Closed (T-274).
+  that is mounted into a container. Each UML kernel. A program that opens the name gets the
+  new file, also while another one has the old file open. Closed (T-274).
 * **Data loss, `uml-inproc`: `mremap()` that moved memory could lose the data.** When the
   kernel found no memory for it (for example at a cgroup limit), the call failed with
-  `ENOMEM` and the program then read zeros. Closed (T-167).
+  `ENOMEM` and the program then read zeros. The same with no error at all, when the program
+  had nearly 65,530 mappings (`vm.max_map_count` of the host). Closed (T-167).
 * **`uml-inproc` ended with exit code 15 when the host refused one more thread or process.**
   The machine goes on now. At the limit a `fork()` or `exec` fails, and programs with threads
   are slower (T-099).
@@ -38,6 +40,8 @@ Changes since `podos-20261225-8e8451e`.
   the host was slow to take free memory back. A host thread does that work now (T-178).
 * **A limit for the size of a file on the host (`ulimit -f`) ended the UML kernel** at a write
   to a share. The program in the guest gets an error now (T-271).
+* **Each UML kernel ended with a crash at its start in a sandbox that refuses
+  `sched_getaffinity()`.** Closed.
 * **UML kernels: a use of freed memory at an interrupt**, found by reading. Closed (T-236).
 * **`liblkl.a`: a virtio device could lose a wake-up**, and `/proc/kallsyms` gave wrong
   addresses. Closed (T-115).
@@ -64,7 +68,8 @@ Changes since `podos-20261225-8e8451e`.
 * `apt` in the images `web` and `ubuntu` waits up to 60 s for another package tool, and does
   not end at once with `Could not get lock`.
 * `uml-smp`: a call of a GPU, or of another device of the host, that waits holds no CPU of the guest and
-  ends with a signal (T-155). `hostdev=/dev/pts/N` does not end the start any more.
+  ends with a signal (T-155). A call that the device itself has ended with `EINTR` is not made a second
+  time: the program sees the error. `hostdev=/dev/pts/N` does not end the start any more.
 * `docker load -i IMAGE-ARCH.oci.tar` works (T-290). The digests of the images do not change by it.
 * `native-*`, `tcg-*` and `pvm-guest` have IPIP, GRE and the IPv6 tunnel, as UML has. A new network
   namespace, and so each container, still has only `lo` (T-191).
@@ -78,9 +83,10 @@ Changes since `vm-20261225-8e8451e`.
 * **Data loss: a file on a share lost bytes** that a program added, with no error, when a
   program looked at a second hard link of it at that moment. Closed (T-270).
 * **Damaged files: the host replaced a file on a share that the machine had open**, and the
-  machine then wrote into the new file. Closed (T-274).
-* **Data loss: `mremap()` that moved memory could lose the data**: `ENOMEM`, and then zeros.
-  Closed (T-167).
+  machine then wrote into the new file. A program that opens the name gets the new file now. Closed
+  (T-274).
+* **Data loss: `mremap()` that moved memory could lose the data**: `ENOMEM`, and then zeros; or
+  zeros with no error, in a program with nearly 65,530 mappings. Closed (T-167).
 * **The machine ended with exit code 15 when the host refused one more thread or process.**
   It goes on now. At the limit a `fork()` or `exec` fails in the machine (T-099).
 * **A `write()` whose buffer ends at memory with no access could hang for ever.** Closed

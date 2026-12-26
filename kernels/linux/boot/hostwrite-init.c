@@ -54,6 +54,7 @@ static int errors(void)
 {
 	static char b[4096];
 	int fd, i, bad = 0, r, err, refused = 0;
+	struct stat st;
 
 	printf("hostwrite: begins\n");
 	if (!limited(1))
@@ -89,6 +90,10 @@ static int errors(void)
 		refused += pwrite(fd, b, 10, 3 << 20) < 0 && errno == EFBIG;
 	printf("hostwrite: error: %d of 20 writes after that say it at once\n", refused);
 	bad |= refused != 20;
+	if (fstat(fd, &st) || st.st_size != 1 << 20) {
+		printf("hostwrite: error: after the refused writes the file has %ld bytes here\n", (long)st.st_size);
+		bad = 1;
+	}
 	close(fd);
 	printf("hostwrite: ends\n");
 	if (!limited(0))
@@ -121,6 +126,7 @@ static int rotate(void)
 {
 	char b[8];
 	int fd, bad;
+	struct stat st;
 
 	mkdir("/h2", 0755);
 	if (mount("none", "/h2", "hostfs", 0, "/") || put("/h/w", "", O_CREAT) || put("/h/r", "old", O_CREAT))
@@ -129,10 +135,20 @@ static int rotate(void)
 	fd = open("/h/w", O_WRONLY);
 	if (write(fd, "old", 3) != 3 || rename("/h2/w", "/h2/w.1") || put("/h2/w", "new", O_CREAT | O_EXCL))
 		return 1;
-	close(open("/h/w", O_RDONLY));
+	bad = !has("/h/w", "new");	// a new reader gets what has the name now
 	if (write(fd, "more", 4) != 4 || close(fd))
 		return 1;
-	bad = !has("/h2/w.1", "oldmore") + !has("/h2/w", "new");
+	bad += !has("/h2/w.1", "oldmore") + !has("/h2/w", "new");
+	// Somebody knows the file, but it is not open here, when another one gets its name
+	if (put("/h2/p", "old", O_CREAT) || (fd = open("/h/p", O_PATH)) < 0 || rename("/h2/p", "/h2/p.1") ||
+	    put("/h2/p", "a longer one", O_CREAT | O_EXCL))
+		return 1;
+	bad += !has("/h/p", "a longer one");
+	if (fstat(fd, &st) || st.st_size != 3) {
+		printf("hostwrite: edges: the old file has the length %ld of the new one\n", (long)st.st_size);
+		bad++;
+	}
+	close(fd);
 	// It is open to read here, and somebody writes to the name
 	fd = open("/h/r", O_RDONLY);
 	if (rename("/h2/r", "/h2/r.1") || put("/h2/r", "new", O_CREAT | O_EXCL) || put("/h/r", "NEW", 0))
@@ -196,9 +212,10 @@ static int no_name(void)
 static int edges(void)
 {
 	char *m = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), b[8192];
-	int fd = open("/h/edge", O_RDWR), i, r, bad = 0;
+	int fd = open("/h/edge", O_RDWR), i, r, out, bad = 0;
 	struct stat st;
 
+	out = open("/h/out", O_RDONLY);
 	// The host made the file, with 8192 times 'h'. Ten bytes are there, and then the buffer ends.
 	if (fd < 0 || m == MAP_FAILED || mprotect(m + 4096, 4096, PROT_NONE))
 		return 1;
@@ -238,6 +255,13 @@ shared:
 	}
 	bad += rotate();
 	bad += no_name();
+	// The host has moved this one out of the share, together with the line above: what is open here can be read, and that is all
+	snprintf(b, sizeof(b), "/proc/self/fd/%d", out);
+	r = open(b, O_RDWR);
+	if (r >= 0 || pread(out, b, 100, 0) != 3 || memcmp(b, "out", 3)) {
+		printf("hostwrite: edges: a file outside the share: open() to write: %s\n", r < 0 ? "refused, and it cannot be read" : "done");
+		bad++;
+	}
 	return bad || close(fd);
 }
 

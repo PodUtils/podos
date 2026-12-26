@@ -14,7 +14,7 @@ each with its SHA-256).
 | `tcg-ppc64le` | Linux 7.4 plus `0044`, `0112`, `0113`, `0165`, `0190` and `0200` | `vmlinux` | QEMU `pseries` under TCG |
 | `tcg-s390x` | Linux 7.4 plus `0044`, `0112`, `0113`, `0165`, `0190` and `0200` | `bzImage` | QEMU `s390-ccw-virtio` under TCG |
 | `native-x86_64`, `native-arm64` | Linux 7.4 plus `0003`, `0007` (x86_64) or `0009` (arm64), `0008`, `0044`, `0112`, `0113`, `0165`, `0190` and `0200` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` or `Image` | a host kernel package with the built-in tuning; it also boots directly as a guest of podvm's machine tier |
-| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` to `0123`, `0125` to `0135`, `0140`, `0142`, `0143`, `0150`, `0151`, `0160` to `0165`, `0170` to `0175`, `0180` to `0182`, `0186`, `0187` and `0200` | `linux` (static, the same sysroot) | podvm `uml` rung. SMP in seccomp mode (`seccomp=on`), trusted images only. Ptrace mode (`seccomp=never`), one CPU, untrusted images inside an outer sandbox |
+| `uml-smp` | Linux 7.4 plus `linux/patches/linux-7.4/0002`, `0005`, `0011` to `0024`, `0027` to `0037`, `0039`, `0040`, `0042` to `0044`, `0046` to `0057`, `0059` to `0071`, `0073` to `0078`, `0080` to `0086`, `0100` to `0103`, `0110` to `0112`, `0120` to `0123`, `0125` to `0135`, `0140`, `0142`, `0143`, `0150`, `0151`, `0160` to `0165`, `0170` to `0182`, `0184`, `0186` to `0188` and `0200` | `linux` (static, the same sysroot) | podvm `uml` rung. SMP in seccomp mode (`seccomp=on`), trusted images only. Ptrace mode (`seccomp=never`), one CPU, untrusted images inside an outer sandbox |
 | `uml-inproc` | Linux 7.4 plus those patches of `uml-smp` that are not for stubs (`linux/targets/uml-inproc.env`), `0113` and the series `linux/patches/linux-7.4/inproc/` | `linux` (static, the same sysroot) | a VM with no `/dev/kvm` and no privilege (`vm/README.md`): the guest kernel runs in the process of each guest program. First released in `vm-20261218-b15ffec` (version 9 of its series); version 10 in `vm-20261218-b1258e1` (T-095) |
 | `uml-smp-bbr3` | `uml-smp` plus the 13 BBRv3 patches of `google/bbr` branch `bbr-v3-2026-09-16-01` (`linux/patches/linux-7.4/bbr3/`, each with an origin header; `0009` ported to the context of 7.4) | `linux` (static, the same sysroot) | an opt-in variant for podvm to measure: `bbr3` beside the default `bbr` (BBR v1); a guest selects it with `sysctl net.ipv4.tcp_congestion_control=bbr3`; trusted images only |
 | `pvm-host` | Linux 7.4 plus `linux/patches/pvm-74/` (`0001` to `0053`) and `linux/patches/linux-7.4/0003`, `0007`, `0008`, `0044`, `0165` and `0200` | `linux-image-*.deb`, `linux-headers-*.deb`, `bzImage` | a host kernel whose `kvm_pvm` gives `/dev/kvm` without VMX or SVM; read `linux/PVM-SECURITY.md` first |
@@ -705,9 +705,11 @@ resize2fs /dev/ubda                         # in the guest, the file system can 
   4 KiB on ext4 with a quota of 1.5 CPUs (`cpu.max`): 922 without and 278 with. With as many
   busy programs on the host as it has CPUs: 312 and 55.
 
-* `0180` to `0182` (T-270, T-271, T-274, `boot/hostwrite.sh`): a file on hostfs keeps its
+* `0180` to `0184` (T-270, T-271, T-274, `boot/hostwrite.sh`): a file on hostfs keeps its
   bytes when another name of it is looked up (`0180`) and when the host gives its name to
-  another file (`0182`). A host with a limit for the size of a file (`ulimit -f`) refuses a
+  another file (`0182`). An open by a name gets the file that has the name now, also when the
+  old one is open here, and a file that the host has moved out of the share gets no more
+  rights (`0184`; there is no `0183`). A host with a limit for the size of a file (`ulimit -f`) refuses a
   write with `EFBIG`; before, its signal ended the kernel (`0181`).
 
 #### Page tables
@@ -1056,8 +1058,9 @@ address space for each program. Read this before you use it:
   device of this name itself (`/dev/zero`, `/dev/fuse`), its own node stays: give
   a NAME (`hostdev=/dev/fuse:host-fuse`).
 * An `ioctl()` that waits takes no CPU of the guest, and a signal ends it (`0186`). When it
-  lasts more than about 10 ms, a change of the mappings of the program can end it, too, and
-  the kernel makes it again: a timeout in it then starts again. When as many threads of a
+  lasts more than about 10 ms, a change of the mappings of the program can stop it, too. When
+  the driver allows it (`-ERESTARTSYS`), the call is made again, and a timeout in it starts
+  again. When the driver ends it with `EINTR`, the program sees that (`0188`). When as many threads of a
   program as `uml_threads=` are in such calls, its other threads wait: with `uml_threads=1` one
   is enough. A driver that waits with signals off cannot be stopped.
 * A terminal of the host (`/dev/pts/N`) needs a NAME, and has another major number in the guest
@@ -1521,7 +1524,7 @@ fault of this kernel that lost memory or ended the machine:
 | `turns` | the host makes no more threads and processes, all the time or each 20 ms anew: each thread of 12 programs with 8 threads goes on, `fork()` and `exec` fail with an error, and who spins for the owner of a mutex does not keep the thread that this owner needs (T-099, T-209, patches `inproc/0150` to `0152`) |
 | no process left | the host makes no more processes and ends those of the guest: exit code 15, and the last line names the limit (patches `inproc/0139` and `0147`) |
 | `badbuf` | 17 system calls with a buffer that ends at a page with no access: each one returns, with all bytes up to the bad one or with EFAULT, as Linux on x86 does (T-272, patch `inproc/0154`) |
-| `moveback` | when `mremap()` finds no memory for a page table, the private memory of the program is at its old address again (T-167, patch `inproc/0153`) |
+| `moveback` | when `mremap()` finds no memory for a page table, the private memory of the program is at its old address again (T-167, patch `inproc/0153`). When the host refuses to move memory (its limit of mappings), `mremap()` fails and all bytes stay (patch `inproc/0158`) |
 | `oddflags` | 8 programs that set the alignment check flag, the direction flag or NT, with faults, calls and forks: the machine goes on (T-181, patch `inproc/0120`) |
 | `stacks` | root can read the kernel stack of another process, and SysRq-T lists all tasks |
 | `ubd.dirty` | the kernel writes the map of the changed parts of its disk, which `vm-state` needs (patch `0049`). After a growth its line still names the first process (`grow.sh`, patch `inproc/0125`) |

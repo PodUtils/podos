@@ -213,7 +213,7 @@ host_limit() {
 # host clock when seccomp mode has it on this host (0162).
 mode_words() {
 	local w log="$dir/mode-words.log" rc a b
-	for w in "seccomp=never seccomp=on" "seccomp=on seccomp=never" "seccomp=never seccomp=off seccomp=auto" "seccomp=never ncpus=2"; do
+	for w in "seccomp=never seccomp=on" "seccomp=on seccomp=never" "seccomp=never seccomp=off seccomp=auto" "seccomp=on seccomp=never seccomp=off" "seccomp=never ncpus=2"; do
 		rc=0
 		# shellcheck disable=SC2086 # $w is a list of words.
 		timeout -k 5 20 "$image" mem=128M $w con0=null con=null panic=-1 </dev/null >"$log" 2>&1 || rc=$?

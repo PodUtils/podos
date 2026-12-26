@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 231 entries: 46 open, 23 partial, 0 blocked, 162 done.
+`TODO/INDEX.md` holds 233 entries: 48 open, 23 partial, 0 blocked, 162 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -159,6 +159,8 @@ each sibling issue addressed to podos, with its state.
 68. T-333 (P2, M1): uml-inproc: /proc/PID/smaps does not count private memory.
 69. T-334 (P2, M1): uml-inproc: the watcher does not see each wait for a claim
     of a stopped process.
+70. T-335 (P2, M1): passt: what a reader found beside the repair 0016.
+71. T-336 (P2, M1): UML: small findings of the readers of 2026-12-26.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

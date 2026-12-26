@@ -1,0 +1,37 @@
+Subject: [PATCH] um: inproc: a process that is emptied for an exec stays
+
+An exec that finds the host out of processes empties one that waits for its next program
+(0152). The pool of empty processes has a limit of 10. When ten slow execs had a claim on
+ten of them, the one that was emptied for the next exec did not go into the pool: it ended,
+another program of the host could take its place, and the exec failed. Processes that
+somebody has a claim on do not count for the limit now.
+
+---
+ arch/um/inproc/host.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
+index ee72261..d587812 100644
+--- a/arch/um/inproc/host.c
++++ b/arch/um/inproc/host.c
+@@ -492,7 +492,9 @@ static struct um_hproc *um_pool_push(struct um_hproc *hp)
+ 
+ static bool um_hp_reusable(struct um_hproc *hp)
+ {
+-	return atomic_read(&hp->nslots) == 1 && !READ_ONCE(hp->spare) && READ_ONCE(um_nr_pool) < UM_POOL_MAX;
++	int reserved = min(READ_ONCE(um_nr_clean), READ_ONCE(um_promises));
++
++	return atomic_read(&hp->nslots) == 1 && !READ_ONCE(hp->spare) && READ_ONCE(um_nr_pool) - reserved < UM_POOL_MAX;
+ }
+ 
+ /*
+@@ -581,7 +583,8 @@ static void um_hp_recycle(struct um_hproc *hp, struct um_hthread *self, bool emp
+ 			hp->key = NULL;
+ 			hp->nr_seg = 0;
+ 			hp->keeping = false;
+-			if (READ_ONCE(um_nr_clean) >= UM_CLEAN_MAX)
++			/* Promised processes are already spoken for by execs. */
++			if (READ_ONCE(um_nr_clean) - READ_ONCE(um_promises) >= UM_CLEAN_MAX)
+ 				goto end;
+ 			um_unmap_user();
+ 			hp->clean = true;

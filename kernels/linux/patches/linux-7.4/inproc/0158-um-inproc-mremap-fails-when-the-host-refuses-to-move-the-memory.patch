@@ -1,0 +1,181 @@
+Subject: [PATCH] um: inproc: mremap() fails when the host refuses to move the memory
+
+The move of private memory took each refusal of the host as a hole. The host also
+refuses when the process has nearly as many mappings as it may have (vm.max_map_count): the
+page stayed at the old address and went with the old mapping, mremap() was fine, and the
+program read zeros where its data had been.
+
+A page that is there and does not move stops the move now. What has moved comes back, and
+mremap() says ENOMEM. When the host refuses the way back too, the program ends with SIGKILL
+and a line in the log: a part of its memory is at each of the two addresses.
+
+Reproducer: "moveback" of kernels/linux/boot/check-inproc.sh, its second part.
+
+---
+ arch/um/include/asm/inproc.h |  5 ++--
+ arch/um/inproc/mm.c          | 64 +++++++++++++++++++++++++++++++++-----------
+ mm/mremap.c                  | 11 +++++---
+ 3 files changed, 59 insertions(+), 21 deletions(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index 97b88c6..998ec86 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -318,8 +318,9 @@ void um_vma_map(struct vm_area_struct *vma, unsigned long start, unsigned long e
+ void um_vma_unmap(struct vm_area_struct *vma, unsigned long start, unsigned long end);
+ bool um_replace_at_once(struct mm_struct *mm, unsigned long len);
+ void um_vma_protect(struct vm_area_struct *vma, unsigned long start, unsigned long end);
+-void um_vma_move(struct vm_area_struct *old_vma, struct vm_area_struct *new_vma, unsigned long from, unsigned long to,
+-		 unsigned long len);
++unsigned long um_vma_move(struct vm_area_struct *old_vma, struct vm_area_struct *new_vma, unsigned long from, unsigned long to,
++			  unsigned long len);
++void um_vma_move_back(struct vm_area_struct *new_vma, struct vm_area_struct *vma, unsigned long from, unsigned long to, unsigned long len);
+ int um_vma_advise(struct vm_area_struct *vma, unsigned long start, unsigned long end, int behavior);
+ int um_vma_populate(struct vm_area_struct *vma, unsigned long start, unsigned long end, bool write, unsigned long *hole);
+ unsigned long um_next_guest_page(struct mm_struct *mm, unsigned long start, unsigned long end);
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index 193ae77..559a157 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -934,23 +934,34 @@ void um_vma_protect(struct vm_area_struct *vma, unsigned long start, unsigned lo
+ 		um_tlb_flush_now(vma->vm_mm);
+ }
+ 
+-static void um_move_run(unsigned long from, unsigned long to, unsigned long len)
++static bool um_host_mapped(unsigned long page);
++
++/*
++ * How much of the range has moved, holes counted. Less than LEN: the host has refused to move a page that is there, for example because the process
++ * has as many mappings as it may have. A page of the guest may stay: its entry brings it to the new address. A move over several mappings of the host can
++ * have moved the first of them when it fails: these are holes then.
++ */
++static unsigned long um_move_run(struct mm_struct *mm, unsigned long from, unsigned long to, unsigned long len)
+ {
+-	while (len) {
+-		unsigned long n = len;
++	unsigned long done = 0;
++
++	while (done < len) {
++		unsigned long n = len - done;
+ 		long ret;
+ 
+ 		/* one host mapping at a time: look for its length by halves */
+ 		for (;;) {
+-			ret = hsys(__NR_mremap, from, n, n, MREMAP_MAYMOVE | MREMAP_FIXED, to, 0);
+-			if (ret == (long)to || n == PAGE_SIZE)
++			ret = hsys(__NR_mremap, from + done, n, n, MREMAP_MAYMOVE | MREMAP_FIXED, to + done, 0);
++			if (ret == (long)(to + done) || n == PAGE_SIZE)
+ 				break;
+ 			n = PAGE_ALIGN(n / 2);
+ 		}
+-		from += n;
+-		to += n;
+-		len -= n;
++		if (ret != (long)(to + done) && um_host_mapped(from + done) &&
++		    um_next_guest_page(mm, from + done, from + done + PAGE_SIZE) != from + done)
++			break;
++		done += n;
+ 	}
++	return done;
+ }
+ 
+ static void um_unmap_moved(void *p, unsigned long addr)
+@@ -963,33 +974,54 @@ static void um_unmap_moved(void *p, unsigned long addr)
+ static void um_move_fn(void *p)
+ {
+ 	struct um_map_args *a = p;
+-	unsigned long flags;
++	unsigned long flags, done;
+ 
+ 	um_seg_lose(um_this_vcpu()->ht->hp);
+ 	um_map_begin(a->vma->vm_mm, &flags);
+-	um_move_run(a->start, a->to, a->end - a->start);
++	done = um_move_run(a->vma->vm_mm, a->start, a->to, a->end - a->start);
+ 	/*
+ 	 * The guest pages have moved too, ahead of their entries. One that is taken away just now would be unmapped at its old
+ 	 * address only: none of them stays at the new one, the entries bring them there.
+ 	 */
+ 	if (a->vma->anon_vma)
+-		um_each_guest_page(a->vma->vm_mm, a->start, a->end, um_unmap_moved, a);
+-	um_map_end(a->vma->vm_mm, a->to, a->to + (a->end - a->start), flags);
++		um_each_guest_page(a->vma->vm_mm, a->start, a->start + done, um_unmap_moved, a);
++	um_map_end(a->vma->vm_mm, a->to, a->to + done, flags);
++	a->end = a->start + done;
+ }
+ 
+-/* mremap(): before the page tables move. Guest pages in the range move with their page table entries. */
+-void um_vma_move(struct vm_area_struct *old_vma, struct vm_area_struct *new_vma, unsigned long from, unsigned long to,
+-		 unsigned long len)
++/*
++ * mremap(): before the page tables move. Guest pages in the range move with their page table entries. How much of the private memory has moved:
++ * with less than LEN the caller moves that much back, and mremap() fails.
++ */
++unsigned long um_vma_move(struct vm_area_struct *old_vma, struct vm_area_struct *new_vma, unsigned long from, unsigned long to,
++			  unsigned long len)
+ {
+ 	struct um_map_args a = { .vma = old_vma, .start = from, .end = from + len, .to = to };
+ 
+ 	if (um_vma_is_host(old_vma)) {
+ 		um_in_mm(old_vma->vm_mm, um_move_fn, &a);
+-	} else if (old_vma->vm_mm->context.hp && READ_ONCE(old_vma->vm_mm->context.hp->keeping)) {
++		return a.end - from;
++	}
++	if (old_vma->vm_mm->context.hp && READ_ONCE(old_vma->vm_mm->context.hp->keeping)) {
+ 		a.start = to;
+ 		a.end = to + len;
+ 		um_in_mm(old_vma->vm_mm, um_drop_kept_fn, &a);
+ 	}
++	return len;
++}
++
++/*
++ * The way back after a failed mremap(). When the host refuses this too, a part of the memory of the program is at each of the two addresses, and the
++ * caller would unmap one of them: the program ends, it does not go on with pages of zeros.
++ */
++void um_vma_move_back(struct vm_area_struct *new_vma, struct vm_area_struct *vma, unsigned long from, unsigned long to, unsigned long len)
++{
++	if (um_vma_move(new_vma, vma, from, to, len) == len)
++		return;
++	pr_err_ratelimited("um: %s[%d]: the host does not move the memory of a failed mremap() back: the program ends\n", current->comm,
++			   task_pid_nr(current));
++	WRITE_ONCE(new_vma->vm_mm->context.lost, true);
++	force_fatal_sig(SIGKILL);
+ }
+ 
+ static void um_advise_fn(void *p)
+diff --git a/mm/mremap.c b/mm/mremap.c
+index 8f7408a..cdbd14e 100644
+--- a/mm/mremap.c
++++ b/mm/mremap.c
+@@ -1291,6 +1291,9 @@ static int copy_vma_and_data(struct vma_remap_struct *vrm,
+ 	struct vm_area_struct *vma = vrm->vma;
+ 	struct vm_area_struct *new_vma;
+ 	unsigned long moved_len;
++#ifdef CONFIG_UML_INPROC
++	unsigned long host_len;
++#endif
+ 	int err = 0;
+ 	PAGETABLE_MOVE(pmc, NULL, NULL, vrm->addr, vrm->new_addr, vrm->old_len);
+ 
+@@ -1311,7 +1314,9 @@ static int copy_vma_and_data(struct vma_remap_struct *vrm,
+ 	pmc.new = new_vma;
+ 
+ #ifdef CONFIG_UML_INPROC
+-	um_vma_move(vma, new_vma, vrm->addr, vrm->new_addr, vrm->old_len);
++	host_len = um_vma_move(vma, new_vma, vrm->addr, vrm->new_addr, vrm->old_len);
++	/* The host has not moved all: nothing of the page tables moves, and the part comes back below */
++	pmc.len_in = host_len == vrm->old_len ? pmc.len_in : 0;
+ #endif
+ 	moved_len = move_page_tables(&pmc);
+ 	if (moved_len < vrm->old_len)
+@@ -1329,8 +1334,8 @@ static int copy_vma_and_data(struct vma_remap_struct *vrm,
+ 		 * and then proceed to unmap new area instead of old.
+ 		 */
+ #ifdef CONFIG_UML_INPROC
+-		/* first, as on the way there: the private memory of the whole range is at the new address */
+-		um_vma_move(new_vma, vma, vrm->new_addr, vrm->addr, vrm->old_len);
++		/* first, as on the way there: the private memory that has moved is at the new address */
++		um_vma_move_back(new_vma, vma, vrm->new_addr, vrm->addr, host_len);
+ #endif
+ 		pmc_revert.need_rmap_locks = true;
+ 		move_page_tables(&pmc_revert);

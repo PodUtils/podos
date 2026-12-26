@@ -1,0 +1,377 @@
+Subject: [PATCH] um: hostfs: the name, the file and the length go together
+
+Programs of the host rename files, make new ones and write to them while the guest has
+them open. Six places took one thing for another:
+
+- An open by a name got the file that was open here, although the host has another file
+  under this name now: a program that reads a log by its name, while another one has the
+  old log open. The name is asked for now, and the open gives ESTALE when it is another
+  file: the VFS looks the name up again.
+- The first open of an inode took the length and the owner of what the name gave. When
+  that is another file by now, it gets an inode of its own. A file that is mounted by
+  itself has no name to look up again: its inode takes what is there, as before.
+- A new file got its inode from its name, not from the file that was made.
+- Two questions about a length can be on their way at one time. The older answer could
+  come last. The questions have numbers now, and an old answer changes nothing.
+- A truncate to the length that the guest knew did not count as a change. The answer to a
+  question from before it brought the old length back.
+- A write() behind the end that the host refused made the file longer here.
+
+A file that the host has moved out of the share stays open as it is, but it is not
+opened a second time to write through /proc/self/fd of the host.
+
+What can go wrong: on a file system of the host that gives a file a new number at each
+look, an open by a name makes a new inode. An open of a file that is open here already asks
+the host two times more: 2 to 4 system calls.
+
+Reproducer: kernels/linux/boot/hostwrite.sh, the boots "edges" and "error".
+
+---
+ fs/hostfs/hostfs.h      |   2 +-
+ fs/hostfs/hostfs_kern.c | 131 ++++++++++++++++++++++++++++++++++--------------
+ fs/hostfs/hostfs_user.c |  29 +++++++++--
+ 3 files changed, 121 insertions(+), 41 deletions(-)
+
+diff --git a/fs/hostfs/hostfs.h b/fs/hostfs/hostfs.h
+index b7ee9e1..a495bb9 100644
+--- a/fs/hostfs/hostfs.h
++++ b/fs/hostfs/hostfs.h
+@@ -52,7 +52,7 @@ extern int stat_file(int root, char *path, struct hostfs_stat *p);
+ extern int stat_fd(int fd, struct hostfs_stat *p);
+ extern int access_file(int root, char *path, int r, int w, int x);
+ extern int access_open(int fd, int r, int w, int x);
+-extern int reopen_file(int fd, int w, int append, int special);
++extern int reopen_file(int root, int fd, int w, int append, int special);
+ extern int open_file(int root, char *path, int r, int w, int append,
+ 		     int special);
+ extern void *open_dir(int root, char *path, int *err_out);
+diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
+index 725be76..4424743 100644
+--- a/fs/hostfs/hostfs_kern.c
++++ b/fs/hostfs/hostfs_kern.c
+@@ -55,6 +55,7 @@ struct hostfs_inode_info {
+ 	struct mutex open_mutex;
+ 	struct rw_semaphore cut;	/* read: a write-back is on its way to the host; write: the length of the file changes */
+ 	unsigned int seq;		/* counts what the guest has done to the length or the bytes; under i_lock */
++	unsigned int asked, told;	/* counts the questions to the host; the one whose answer is here. Under i_lock */
+ 	dev_t dev;
+ 	struct hostfs_timespec btime;
+ };
+@@ -374,7 +375,7 @@ static struct inode *hostfs_alloc_inode(struct super_block *sb)
+ 	inode_init_once(&hi->vfs_inode);
+ 	mutex_init(&hi->open_mutex);
+ 	init_rwsem(&hi->cut);
+-	hi->seq = 0;
++	hi->seq = hi->asked = hi->told = 0;
+ 	return &hi->vfs_inode;
+ }
+ 
+@@ -444,6 +445,7 @@ static int hostfs_readdir(struct file *file, struct dir_context *ctx)
+ }
+ 
+ static int hostfs_inode_update(struct inode *ino, const struct hostfs_stat *st);
++static int hostfs_inode_test(struct inode *inode, void *data);
+ 
+ /*
+  * Is the new FD the file that is open under this inode? Ask what the open one is now, and not what was known: an overlay of the host can give the same
+@@ -457,36 +459,87 @@ static bool hostfs_same(struct inode *inode, int fd)
+ 	       st.ino == old.ino && st.dev.maj == old.dev.maj && st.dev.min == old.dev.min;
+ }
+ 
+-/* The first FD of an inode. The host can have changed the file since the look at its name, or put another one there: this one counts, with its length. */
+-static void hostfs_first_fd(struct inode *inode, int fd, fmode_t mode)
++/*
++ * Two questions about the length of a file can be on their way at one time, and an old answer must not come after a new one. The number of a question
++ * is taken before it is asked, with the count of what the guest has done until then.
++ */
++static unsigned int hostfs_ask(struct inode *inode, unsigned int *seq)
++{
++	guard(spinlock)(&inode->i_lock);
++	*seq = HOSTFS_I(inode)->seq;
++	return ++HOSTFS_I(inode)->asked;
++}
++
++static void hostfs_told(struct inode *inode, const struct hostfs_stat *st, unsigned int ask, unsigned int seq)
++{
++	struct hostfs_inode_info *hi = HOSTFS_I(inode);
++
++	guard(spinlock)(&inode->i_lock);
++	if (seq != hi->seq || (int)(ask - hi->told) < 0)
++		return;
++	hi->told = ask;
++	hostfs_inode_update(inode, st);
++}
++
++/* What has the name now: this file, another one, or nothing? Without an answer nobody says that it is another one. */
++enum { HOSTFS_THIS, HOSTFS_OTHER, HOSTFS_GONE };
++
++static int hostfs_named(struct inode *inode, struct dentry *dentry, const struct hostfs_stat *st)
++{
++	char *name = dentry_name(dentry);
++	struct hostfs_stat now;
++	int err;
++
++	if (!name)
++		return HOSTFS_THIS;
++	err = stat_file(host_root(inode->i_sb), name, &now);
++	__putname(name);
++	if (err)
++		return err == -ENOENT || err == -ENOTDIR ? HOSTFS_GONE : HOSTFS_THIS;
++	return now.ino == st->ino && now.dev.maj == st->dev.maj && now.dev.min == st->dev.min ? HOSTFS_THIS : HOSTFS_OTHER;
++}
++
++/*
++ * The first FD of an inode. The host can have changed the file since the look at its name: this one counts, with its length. Or it has put another file
++ * there: that one gets an inode of its own. ALONE: nobody can look the name up again, so this inode takes what is there. On some file systems of the host
++ * a file has a new number at each look. There the name gives a third one.
++ */
++static int hostfs_first_fd(struct inode *inode, struct dentry *dentry, int fd, fmode_t mode, bool alone)
+ {
+ 	struct hostfs_inode_info *hi = HOSTFS_I(inode);
+-	unsigned int seq = READ_ONCE(hi->seq);
+ 	struct hostfs_stat st;
++	unsigned int seq, ask = hostfs_ask(inode, &seq);
+ 
+-	smp_mb();	/* the number, and then the question: hostfs_refresh() */
+ 	if (!stat_fd(fd, &st)) {
+-		spin_lock(&inode->i_lock);
+-		if (seq == hi->seq)
+-			hostfs_inode_update(inode, &st);
+-		spin_unlock(&inode->i_lock);
++		if (!alone && !hostfs_inode_test(inode, &st) && hostfs_named(inode, dentry, &st) != HOSTFS_OTHER)
++			return -ESTALE;
++		hostfs_told(inode, &st, ask, seq);
+ 	}
+ 	hi->fd = fd;
+ 	hi->mode = mode;
++	return 0;
+ }
+ 
+ static int hostfs_open(struct inode *ino, struct file *file)
+ {
+ 	struct dentry *dentry = file_dentry(file);
+-	bool lost;
++	bool lost, alone = d_unhashed(dentry) || dentry == file->f_path.mnt->mnt_root;	/* no name to look up */
+ 	char *name;
+ 	fmode_t mode;
+ 	int err;
+ 	int r, w, fd;
+ 
+ 	mode = file->f_mode & (FMODE_READ | FMODE_WRITE);
+-	if ((mode & HOSTFS_I(ino)->mode) == mode)
+-		return 0;
++	if ((mode & HOSTFS_I(ino)->mode) == mode) {
++		struct hostfs_stat st;
++
++		/* The file that is open here, or the one that the host has under this name now? As below. A file that this open has made is the one. */
++		if (!mode || !S_ISREG(ino->i_mode) || alone || (file->f_mode & FMODE_CREATED) || stat_fd(HOSTFS_I(ino)->fd, &st) ||
++		    hostfs_named(ino, dentry, &st) == HOSTFS_THIS)
++			return 0;
++		d_drop(dentry);
++		return -ESTALE;
++	}
+ 
+ 	mode |= HOSTFS_I(ino)->mode;
+ 
+@@ -504,9 +557,9 @@ retry:
+ 	 * A file that is open here, and whose name is no way to it: the name is gone, or the file is mounted by itself and the host can have given its
+ 	 * name to another file. As on each Linux the file stays the same one then.
+ 	 */
+-	lost = READ_ONCE(HOSTFS_I(ino)->fd) != -1 && (d_unhashed(dentry) || dentry == file->f_path.mnt->mnt_root) && S_ISREG(ino->i_mode);
++	lost = READ_ONCE(HOSTFS_I(ino)->fd) != -1 && alone && S_ISREG(ino->i_mode);
+ 	if (lost) {
+-		fd = reopen_file(HOSTFS_I(ino)->fd, w, HOSTFS_SB(ino->i_sb)->append, HOSTFS_SB(ino->i_sb)->special);
++		fd = reopen_file(host_root(ino->i_sb), HOSTFS_I(ino)->fd, w, HOSTFS_SB(ino->i_sb)->append, HOSTFS_SB(ino->i_sb)->special);
+ 	} else {
+ 		name = dentry_name(dentry);
+ 		if (name == NULL)
+@@ -542,7 +595,13 @@ retry:
+ 		goto retry;
+ 	}
+ 	if (HOSTFS_I(ino)->fd == -1) {
+-		hostfs_first_fd(ino, fd, mode);
++		err = hostfs_first_fd(ino, dentry, fd, mode, alone);
++		if (err) {
++			mutex_unlock(&HOSTFS_I(ino)->open_mutex);
++			close_file(&fd);
++			d_drop(dentry);
++			return err;
++		}
+ 	} else {
+ 		err = replace_file(fd, HOSTFS_I(ino)->fd);
+ 		close_file(&fd);
+@@ -817,8 +876,10 @@ static ssize_t hostfs_perform_write(struct kiocb *iocb, struct iov_iter *from)
+ 			iov_iter_revert(from, r.len - max(r.ret, 0));
+ 			err = r.ret < 0 ? r.ret : -EIO;
+ 		}
+-		written += max(r.ret, 0);
+-		hostfs_changed(inode, iocb->ki_pos + written);
++		if (r.ret > 0) {	/* else the end stays where it is, also for a write behind it */
++			written += r.ret;
++			hostfs_changed(inode, iocb->ki_pos + written);
++		}
+ 		for (i = 0; i < at; i++) {
+ 			struct folio *folio = r.of[i];
+ 
+@@ -931,13 +992,11 @@ static int hostfs_inode_test(struct inode *inode, void *data)
+  */
+ static void hostfs_refresh(struct inode *inode, int root, char *name)
+ {
+-	struct hostfs_inode_info *hi = HOSTFS_I(inode);
+ 	loff_t size = i_size_read(inode);
+ 	struct hostfs_stat st;
+-	unsigned int seq = READ_ONCE(hi->seq);
++	unsigned int seq, ask = hostfs_ask(inode, &seq);
+ 
+-	smp_mb();	/* the number, and then the question */
+-	if (stat_file(root, name, &st))
++	if (stat_file(root, name, &st) || !hostfs_inode_test(inode, &st))
+ 		return;
+ 	/*
+ 	 * Another length: the page at the old end has zeros behind it, and the host has bytes there now. Or the pages behind the new end would come back
+@@ -945,17 +1004,15 @@ static void hostfs_refresh(struct inode *inode, int root, char *name)
+ 	 */
+ 	if (st.size != size && S_ISREG(inode->i_mode))
+ 		invalidate_inode_pages2_range(inode->i_mapping, min_t(loff_t, size, st.size) >> PAGE_SHIFT, -1);
+-	spin_lock(&inode->i_lock);
+-	if (seq == hi->seq && hostfs_inode_test(inode, &st))
+-		hostfs_inode_update(inode, &st);
+-	spin_unlock(&inode->i_lock);
++	hostfs_told(inode, &st, ask, seq);
+ }
+ 
+-static struct inode *hostfs_iget(struct super_block *sb, char *name)
++/* FD: the file, when it is open already: its name can be that of another one now */
++static struct inode *hostfs_iget(struct super_block *sb, char *name, int fd)
+ {
+ 	struct inode *inode;
+ 	struct hostfs_stat st;
+-	int err = stat_file(host_root(sb), name, &st);
++	int err = fd < 0 ? stat_file(host_root(sb), name, &st) : stat_fd(fd, &st);
+ 
+ 	if (err)
+ 		return ERR_PTR(err);
+@@ -992,7 +1049,7 @@ static int hostfs_create(const struct mnt_idmap *idmap, struct inode *dir,
+ 		return fd;
+ 	}
+ 
+-	inode = hostfs_iget(dir->i_sb, name);
++	inode = hostfs_iget(dir->i_sb, name, fd);
+ 	__putname(name);
+ 	if (IS_ERR(inode)) {
+ 		close_file(&fd);
+@@ -1000,10 +1057,8 @@ static int hostfs_create(const struct mnt_idmap *idmap, struct inode *dir,
+ 	}
+ 
+ 	mutex_lock(&HOSTFS_I(inode)->open_mutex);
+-	if (HOSTFS_I(inode)->fd == -1) {
+-		hostfs_first_fd(inode, fd, FMODE_READ | FMODE_WRITE);
++	if (HOSTFS_I(inode)->fd == -1 && !hostfs_first_fd(inode, dentry, fd, FMODE_READ | FMODE_WRITE, true))
+ 		fd = -1;
+-	}
+ 	mutex_unlock(&HOSTFS_I(inode)->open_mutex);
+ 	/* The host has the file already, and it is open here. */
+ 	if (fd != -1)
+@@ -1022,7 +1077,7 @@ static struct dentry *hostfs_lookup(struct inode *ino, struct dentry *dentry,
+ 	if (name == NULL)
+ 		return ERR_PTR(-ENOMEM);
+ 
+-	inode = hostfs_iget(ino->i_sb, name);
++	inode = hostfs_iget(ino->i_sb, name, -1);
+ 	__putname(name);
+ 	if (inode == ERR_PTR(-ENOENT))
+ 		inode = NULL;
+@@ -1091,7 +1146,7 @@ static struct dentry *hostfs_mkdir(const struct mnt_idmap *idmap, struct inode *
+ 	if (err) {
+ 		dentry = ERR_PTR(err);
+ 	} else {
+-		inode = hostfs_iget(dentry->d_sb, file);
++		inode = hostfs_iget(dentry->d_sb, file, -1);
+ 		d_drop(dentry);
+ 		dentry = d_splice_alias(inode, dentry);
+ 	}
+@@ -1139,7 +1194,7 @@ static int hostfs_mknod(const struct mnt_idmap *idmap, struct inode *dir,
+ 		return err;
+ 	}
+ 
+-	inode = hostfs_iget(dir->i_sb, name);
++	inode = hostfs_iget(dir->i_sb, name, -1);
+ 	__putname(name);
+ 	if (IS_ERR(inode))
+ 		return PTR_ERR(inode);
+@@ -1291,9 +1346,11 @@ static int hostfs_setattr(const struct mnt_idmap *idmap,
+ 		down_write(&HOSTFS_I(inode)->cut);
+ 		um_host_run(hostfs_do_set_attr, &call, true);		/* the host waits for the lock of the file */
+ 		cut = !call.ret && attr->ia_size != old;
+-		if (cut) {
+-			hostfs_changed(inode, 0);
++		if (!call.ret) {	/* also when it is the length that was known here: the host may have had another one */
++			spin_lock(&inode->i_lock);
++			HOSTFS_I(inode)->seq++;
+ 			i_size_write(inode, attr->ia_size);
++			spin_unlock(&inode->i_lock);
+ 		}
+ 		up_write(&HOSTFS_I(inode)->cut);
+ 	} else {
+@@ -1472,7 +1529,7 @@ static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
+ 	if (err)
+ 		return err;
+ 
+-	root_inode = hostfs_iget(sb, *HOSTFS_SB(sb)->sub ? HOSTFS_SB(sb)->sub : ".");
++	root_inode = hostfs_iget(sb, *HOSTFS_SB(sb)->sub ? HOSTFS_SB(sb)->sub : ".", -1);
+ 	if (IS_ERR(root_inode))
+ 		return PTR_ERR(root_inode);
+ 
+diff --git a/fs/hostfs/hostfs_user.c b/fs/hostfs/hostfs_user.c
+index 1816954..c356a07 100644
+--- a/fs/hostfs/hostfs_user.c
++++ b/fs/hostfs/hostfs_user.c
+@@ -19,6 +19,7 @@
+ #include <sys/syscall.h>
+ #include <linux/limits.h>
+ #include <linux/openat2.h>
++#include <um_malloc.h>
+ #include "hostfs.h"
+ 
+ #ifndef SYS_openat2
+@@ -405,15 +406,37 @@ int access_file(int root, char *path, int r, int w, int x)
+ 	return err;
+ }
+ 
+-/* An open file one time more, to write too: with its name gone, or given to another file */
+-int reopen_file(int fd, int w, int append, int special)
++/* Is the file at a place below the share? The host can have moved it out. */
++static int is_below(int root, int fd)
++{
++	char self[32], *at = uml_kmalloc(2 * PATH_MAX, UM_GFP_KERNEL), *top = at + PATH_MAX;
++	int n, m, ret = 0;
++
++	if (!at)
++		return 0;
++	self_path(self, sizeof(self), fd);
++	n = readlink(self, at, PATH_MAX);
++	self_path(self, sizeof(self), root);
++	m = readlink(self, top, PATH_MAX);
++	if (n > 0 && m > 0)
++		ret = m == 1 || (n > m && !memcmp(at, top, m) && at[m] == '/');
++	kfree(at);
++	return ret;
++}
++
++/*
++ * An open file one time more, to write too: with its name gone, or given to another file. One that the host has moved out of the share stays open as it
++ * is, and the guest gets no more of it.
++ */
++int reopen_file(int root, int fd, int w, int append, int special)
+ {
+ 	int flags = (w ? O_RDWR : O_RDONLY) | (append ? O_APPEND : 0), err = may_open(fd, flags, special), new;
++	struct stat64 st;
+ 	char self[32];
+ 
+ 	if (err)
+ 		return err;
+-	if (!have_proc)
++	if (!have_proc || fstat64(fd, &st) < 0 || (st.st_nlink && !is_below(root, fd)))
+ 		return -ESTALE;
+ 	self_path(self, sizeof(self), fd);
+ 	new = open64(self, flags | O_NOCTTY | O_CLOEXEC);
