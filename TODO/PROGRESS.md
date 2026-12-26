@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 234 entries: 47 open, 23 partial, 0 blocked, 164 done.
+`TODO/INDEX.md` holds 235 entries: 48 open, 23 partial, 0 blocked, 164 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -160,6 +160,8 @@ each sibling issue addressed to podos, with its state.
 69. T-336 (P2, M1): UML: small findings of the readers of 2026-12-26.
 70. T-337 (P2, M1): uml-inproc: with a fork bomb at a real memory limit the host
     can still end one process.
+71. T-338 (P3, M2): uml-inproc: to start a program costs two to three times more
+    on an Intel host.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

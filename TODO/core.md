@@ -14691,3 +14691,36 @@ stop, and how long the host needs to free the memory of ended processes. Perhaps
 ```sh
 GUARD_REAL=cgroup kernels/linux/boot/check-guard.sh IMAGE WORKDIR ZIG v2bomb   # 50 rounds: no process ended by the host
 ```
+
+# T-338: uml-inproc: to start a program costs two to three times more on an Intel host
+
+**Source:** a consumer, 2026-12-26
+**Category:** measurement
+**Milestone:** M2
+**Priority:** P3
+**Effort:** M
+**Status:** open
+
+## Problem
+
+300 times `fork()`, `_exit()` and `waitpid()` from a small Python program in a guest: 0.25 to 0.29 s on AMD EPYC 9V74, and 0.49
+to 0.73 s on Intel Platinum 8573C and 8370C. One guest on an 8573C needs 1.3 s. A plain loop is only 1.1 to 1.6
+times slower there.
+
+## Premise
+
+Seen on guests with the same setup, on `vm-20261225-8e8451e` and `vm-20261226-54e6f35`: both alike, so no change of the last
+release. The cause is not known. A fork in a guest makes many system calls of the host, and their price depends on
+what the host does against the faults of its CPU.
+
+## Approach
+
+1. Compare a loop of `getppid()` on the host and in the guest, on both kinds, with the list of
+   `/sys/devices/system/cpu/vulnerabilities`.
+2. If the host is the cause, count the system calls of a fork (`strace -c`) and look for those that can go together.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc boot   # uml-inproc-bench.txt: forks in a second, on an AMD and on an Intel runner
+```

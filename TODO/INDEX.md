@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**234 entries: 47 open, 23 partial, 0 blocked, 164 done.**
+**235 entries: 48 open, 23 partial, 0 blocked, 164 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 2 | 2 |
 | P1 | 1 | 8 | 0 | 66 | 75 |
 | P2 | 18 | 8 | 0 | 69 | 95 |
-| P3 | 28 | 7 | 0 | 27 | 62 |
-| All | 47 | 23 | 0 | 164 | 234 |
+| P3 | 29 | 7 | 0 | 27 | 63 |
+| All | 48 | 23 | 0 | 164 | 235 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -274,3 +274,4 @@ There is no `XL`: split larger work into two entries.
 | [T-335](core.md) | P2 | M | M1 | defect | open | passt: what a reader found beside the repair 0016 |
 | [T-336](core.md) | P2 | M | M1 | defect | open | UML: small findings of the readers of 2026-12-26 |
 | [T-337](core.md) | P2 | M | M1 | defect | open | uml-inproc: with a fork bomb at a real memory limit the host can still end one process |
+| [T-338](core.md) | P3 | M | M2 | measurement | open | uml-inproc: to start a program costs two to three times more on an Intel host |
