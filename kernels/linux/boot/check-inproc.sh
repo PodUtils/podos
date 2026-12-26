@@ -33,7 +33,7 @@ READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" "$here/../../..
 printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" "fs hostfs" "fs xfs" "fs btrfs" \
 	"net vec0 10.53.0.2/24 10.53.0.1" "vecnet vec0 10.53.0.1" "cpu 300" "file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 	"file /sys/module/apparmor/parameters/enabled Y" "noarg uml_" "vdso" "fusemap" "guestpages 8" "cowprot 5" "unmap2 5" "refill 10" "upper 5" "low 5" growmap around remote "chunk 10" \
-	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" trapnr cpuinfo netdevs "forkcow 250 8" "bench 300" "badframe" "sigbus" "segbase" gsinsn fpregs "nxjump" "nxjump limit" "bigrange" populate "oddflags 6" "stacks" "textpatch" "swappedswapwin moveback smaps "badbuf /" >"$dir/root/checks"
+	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" trapnr cpuinfo netdevs "forkcow 250 8" "bench 300" "badframe" "sigbus" "segbase" gsinsn fpregs "nxjump" "nxjump limit" "bigrange" populate "oddflags 6" "stacks" "textpatch" "swapped" swapwin moveback smaps "badbuf /" >"$dir/root/checks"
 PATH="$PATH:/usr/sbin:/sbin"
 if command -v mkfs.ext4 >/dev/null && command -v e2fsck >/dev/null; then
 	truncate -s 64M "$dir/ext4.img"
