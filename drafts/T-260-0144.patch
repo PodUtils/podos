@@ -1,0 +1,78 @@
+Subject: [PATCH] mm: um: huge pages that are mostly unused are split when a cgroup needs memory
+
+uml and uml-smp give each program huge pages (transparent_hugepage/enabled is
+always). A program that writes a little in many places gets 2 MiB for each, and at a
+small memory.max it was ended for memory that it does not use: with one byte in each
+2 MiB of a GiB, no swap and a limit of 64 MiB in 3 of 3 runs. Heaps with many
+arenas do this.
+
+Linux can split a huge page that is mostly zero when memory is needed. By default
+it does not: khugepaged/max_ptes_none is 511, so a page with one used part of 512 is
+not underused. Now UML counts one with more than four fifths unused (409 parts) as
+underused when max_ptes_none is at its default. With that the program lives, in 3
+of 3 runs, with 64 MiB at most.
+
+Why not another default for max_ptes_none: khugepaged takes the same number for what
+it puts together. With 409 it makes no smaller huge pages any more, prints a
+warning, and makes fewer large ones, also where there is much memory. This patch
+changes nothing as long as nobody needs memory.
+
+What can go wrong:
+- khugepaged can put a split page together again, some seconds later. When the
+  cgroup is at its limit the charge for it fails, and nobody is ended for it. Else
+  the next need for memory splits it again.
+- To find the unused parts the pages are read. A page in use ends that after 103
+  parts, each with its first bytes. shrink_underused=0 turns it off.
+- A program that writes zeros loses these pages, and gets new ones when it writes
+  there again. It reads zeros meanwhile, so no data is lost.
+- uml-inproc: enabled is never by default, and programs under a limit get pages of up
+  to 64 KiB. The patch helps where somebody sets always.
+
+Reproducer: "sparse sparse 1024 64" of kernels/linux/boot/guard.c in a uml-smp guest;
+check-guard.sh IMAGE WORKDIR ZIG sparse for uml-inproc.
+---
+ mm/huge_memory.c | 16 +++++++++++++---
+ 1 file changed, 13 insertions(+), 3 deletions(-)
+
+diff --git a/mm/huge_memory.c b/mm/huge_memory.c
+index 3e9d097cecdf5697fa3e42644428d837d3c6b697..f532eb34bc771ec2c4f9e6757285e4996d8c08b4 100644
+--- a/mm/huge_memory.c
++++ b/mm/huge_memory.c
+@@ -4761,9 +4761,19 @@ static unsigned long deferred_split_count(struct shrinker *shrink,
+ static bool thp_underused(struct folio *folio)
+ {
+ 	int num_zero_pages = 0, num_filled_pages = 0;
++	unsigned int most = READ_ONCE(khugepaged_max_ptes_none);
+ 	int i;
+ 
+-	if (khugepaged_max_ptes_none == HPAGE_PMD_NR - 1)
++	/*
++	 * By default khugepaged makes a huge page of one used page, and nothing
++	 * is underused. UML has huge pages for all programs, and one that
++	 * writes a little in many places was ended at a small memory.max for
++	 * what it does not use. So here four fifths may be unused, and more
++	 * is split when memory is needed. shrink_underused=0 turns it off.
++	 */
++	if (IS_ENABLED(CONFIG_UML) && most == HPAGE_PMD_NR - 1)
++		most = HPAGE_PMD_NR * 4 / 5;
++	if (most == HPAGE_PMD_NR - 1)
+ 		return false;
+ 
+ 	if (folio_contain_hwpoisoned_page(folio))
+@@ -4771,14 +4781,14 @@ static bool thp_underused(struct folio *folio)
+ 
+ 	for (i = 0; i < folio_nr_pages(folio); i++) {
+ 		if (pages_identical(folio_page(folio, i), ZERO_PAGE(0))) {
+-			if (++num_zero_pages > khugepaged_max_ptes_none)
++			if (++num_zero_pages > most)
+ 				return true;
+ 		} else {
+ 			/*
+ 			 * Another path for early exit once the number
+ 			 * of non-zero filled pages exceeds threshold.
+ 			 */
+-			if (++num_filled_pages >= HPAGE_PMD_NR - khugepaged_max_ptes_none)
++			if (++num_filled_pages >= HPAGE_PMD_NR - most)
+ 				return false;
+ 		}
+ 	}
