@@ -10,7 +10,8 @@ Three defects could stall a connection after passt stood still under load
    reverted seq_to_tap only. A dropped ACK, window update, or duplicate ACK
    had already updated seq_ack_to_tap and wnd_to_tap, set seq_asked, and
    cleared ACK_TO_TAP_DUE, so passt never sent it again. A dropped FIN left
-   TAP_FIN_SENT set.
+   TAP_FIN_SENT set, even when an earlier unsent ACK already rewound
+   seq_to_tap.
 2. When an out-of-order segment arrived while the advertised window was below
    one segment, tcp_ask_again() sent four duplicate ACKs into the shut window
    and set seq_asked. The guest could not fast-retransmit, and when the window
@@ -20,20 +21,21 @@ Three defects could stall a connection after passt stood still under load
    seq_asked still matched seq_from_tap.
 
 Record ack_lost in tcp_revert_seq() for dropped flags-only ACK frames, clear
-seq_asked and TAP_FIN_SENT when their frames drop, and re-arm ACK_TO_TAP_DUE
-with backoff. In tcp_ask_again(), mark seq_asked only when the advertised
-window fits one segment, re-ask from tcp_timer_handler() once the window opens,
-and allow a fresh ask when at least 1 s has elapsed since seq_asked_at.
+seq_asked and TAP_FIN_SENT unconditionally when their frames drop, and re-arm
+ACK_TO_TAP_DUE with backoff. In tcp_ask_again(), mark seq_asked only when the
+advertised window fits one segment, re-ask from tcp_timer_handler() once the
+window opens, and allow a fresh ask when at least 1000 ms has elapsed since
+seq_asked_ms.
 
 vm/passt/edge.py covers all three cases (dropack, gapzero, stall).
 ---
- tcp.c      | 58 +++++++++++++++++++++++++++++++++++++++++++-----------
- tcp_buf.c  | 14 ++++++++++++-
+ tcp.c      | 63 +++++++++++++++++++++++++++++++++++++++++++-----------
+ tcp_buf.c  | 15 ++++++++++++-
  tcp_conn.h |  4 ++++
- 3 files changed, 63 insertions(+), 13 deletions(-)
+ 3 files changed, 69 insertions(+), 13 deletions(-)
 
 diff --git a/tcp.c b/tcp.c
-index ac24395..bc81204 100644
+index 8c1e294..382ea2d 100644
 --- a/tcp.c
 +++ b/tcp.c
 @@ -704,7 +704,8 @@ void conn_flag_do(const struct ctx *c, struct tcp_tap_conn *conn,
@@ -46,7 +48,7 @@ index ac24395..bc81204 100644
  			conn->ack_polls = 0;
  
  		if (conn->flags & flag) {
-@@ -1494,12 +1495,15 @@ fill:
+@@ -1510,12 +1511,15 @@ fill:
  	th->syn = !!(flags & SYN);
  	th->fin = !!(flags & FIN);
  
@@ -68,16 +70,21 @@ index ac24395..bc81204 100644
  	}
  
  	if (th->fin)
-@@ -1545,17 +1549,34 @@ static int tcp_send_flag(const struct ctx *c, struct tcp_tap_conn *conn,
+@@ -1561,17 +1565,39 @@ static int tcp_send_flag(const struct ctx *c, struct tcp_tap_conn *conn,
   *
   * Return: negative error code on fatal connection failure, 0 otherwise
   */
++static int64_t tcp_clock_ms(const struct timespec *now)
++{
++	return (int64_t)now->tv_sec * 1000 + now->tv_nsec / 1000000;
++}
++
 +static bool tcp_ask_due(const struct tcp_tap_conn *conn,
 +			const struct timespec *now)
 +{
 +	if (conn->seq_asked != conn->seq_from_tap)
 +		return true;
-+	return (uint16_t)(tcp_clock(now) - conn->seq_asked_at) >= 10;
++	return tcp_clock_ms(now) - conn->seq_asked_ms >= 1000;
 +}
 +
  static int tcp_ask_again(const struct ctx *c, struct tcp_tap_conn *conn,
@@ -94,7 +101,7 @@ index ac24395..bc81204 100644
 +		return 0;
 +
  	conn->seq_asked = conn->seq_from_tap;
-+	conn->seq_asked_at = tcp_clock(now);
++	conn->seq_asked_ms = tcp_clock_ms(now);
  
 -	if ((ret = tcp_send_flag(c, conn, ACK | DUP_ACK, now)))
 +	if ((ret = tcp_send_flag(c, conn, ACK | DUP_ACK | SAME_WND, now)))
@@ -105,7 +112,7 @@ index ac24395..bc81204 100644
  }
  
  /**
-@@ -2471,7 +2492,7 @@ out:
+@@ -2475,7 +2501,7 @@ out:
  		 * sends the next missing segment when it gets it.
  		 */
  		if (!(conn->flags & SOCK_FULL) &&
@@ -114,7 +121,7 @@ index ac24395..bc81204 100644
  			ret = tcp_ask_again(c, conn, now);
  		else if (conn->seq_from_tap != prev_from_tap || again)
  			ret = tcp_send_flag(c, conn, ACK, now);
-@@ -3057,12 +3078,25 @@ void tcp_timer_handler(const struct ctx *c, union epoll_ref ref,
+@@ -3061,12 +3087,25 @@ void tcp_timer_handler(const struct ctx *c, union epoll_ref ref,
  	if (conn->flags & ACK_TO_TAP_DUE) {
  		uint32_t prev_ack = conn->seq_ack_to_tap;
  		uint16_t prev_wnd = conn->wnd_to_tap;
@@ -141,7 +148,7 @@ index ac24395..bc81204 100644
  		if (prev_ack != conn->seq_ack_to_tap ||
  		    prev_wnd != conn->wnd_to_tap)
  			conn->ack_polls = 0;
-@@ -3177,7 +3211,7 @@ void tcp_sock_handler(const struct ctx *c, union epoll_ref ref,
+@@ -3181,7 +3220,7 @@ void tcp_sock_handler(const struct ctx *c, union epoll_ref ref,
  				return;
  			}
  
@@ -151,10 +158,10 @@ index ac24395..bc81204 100644
  				ret = tcp_ask_again(c, conn, now);
  			else if (tcp_update_seqack_wnd(c, conn, false, NULL,
 diff --git a/tcp_buf.c b/tcp_buf.c
-index c9d675e..e13afd0 100644
+index 63706fe..ce41e7e 100644
 --- a/tcp_buf.c
 +++ b/tcp_buf.c
-@@ -116,14 +116,25 @@ static void tcp_revert_seq(const struct ctx *c, struct tcp_tap_conn **conns,
+@@ -116,10 +116,22 @@ static void tcp_revert_seq(const struct ctx *c, struct tcp_tap_conn **conns,
  
  	for (i = 0; i < num_frames; i++) {
  		const struct tcphdr *th = frames[i][TCP_IOV_PAYLOAD].iov_base;
@@ -171,16 +178,13 @@ index c9d675e..e13afd0 100644
 +			conn_flag(c, conn, ACK_TO_TAP_DUE, now);
 +		}
 +
++		if (th->fin && conn->events != CLOSED)
++			conn->events &= ~TAP_FIN_SENT;
++
  		if (SEQ_LE(conn->seq_to_tap, seq))
  			continue;
  
- 		conn->seq_to_tap = seq;
-+		if (th->fin)
-+			conn->events &= ~TAP_FIN_SENT;
- 		peek_offset = conn->seq_to_tap - conn->seq_ack_from_tap;
- 		if (tcp_set_peek_offset(conn, peek_offset, now))
- 			tcp_rst(c, conn, now);
-@@ -406,7 +417,8 @@ int tcp_buf_data_from_sock(const struct ctx *c, struct tcp_tap_conn *conn,
+@@ -409,7 +421,8 @@ int tcp_buf_data_from_sock(const struct ctx *c, struct tcp_tap_conn *conn,
  				return ret;
  			}
  
@@ -191,34 +195,31 @@ index c9d675e..e13afd0 100644
  		}
  
 diff --git a/tcp_conn.h b/tcp_conn.h
-index 7f45f4d..8e0a2cc 100644
+index 0ba5649..8e189f1 100644
 --- a/tcp_conn.h
 +++ b/tcp_conn.h
 @@ -31,6 +31,7 @@
   * @wnd_from_tap:	Last window size from tap, unscaled (as received)
   * @wnd_to_tap:		Sending window advertised to tap, unscaled (as sent)
   * @ack_from_tap_since:	Start of the timeout for ACKs from tap, see tcp_clock()
-+ * @seq_asked_at:	When we last asked for missing data, see tcp_clock()
++ * @seq_asked_ms:	Monotonic millisecond timestamp of last duplicate-ACK ask
   * @seq_to_tap:		Next sequence for packets to tap
   * @seq_ack_from_tap:	Last ACK number received from tap
   * @seq_from_tap:	Next sequence for packets from tap (not actually sent)
 @@ -43,6 +44,7 @@
   * @ooo:		Slot for data that waits (tcp_ooo.c), or zero
-  * @peer_ws:		Guest included a valid window scale option
+  * @peer_ws:		Guest included a Window Scale option
   * @fin_pending:	Waiting for data before fin_seq
 + * @ack_lost:		A queued ACK to tap failed to send and must be retried
   */
  struct tcp_tap_conn {
  	/* Must be first element */
-@@ -120,6 +122,7 @@ struct tcp_tap_conn {
- 	uint16_t	wnd_from_tap;
- 	uint16_t	wnd_to_tap;
- 	uint16_t	ack_from_tap_since;
-+	uint16_t	seq_asked_at;
+@@ -130,10 +132,12 @@ struct tcp_tap_conn {
+ 	uint32_t	seq_asked;
+ 	uint32_t	wnd_end;
+ 	uint32_t	fin_seq;
++	int64_t		seq_asked_ms;
  
- 	uint32_t	seq_to_tap;
- 	uint32_t	seq_ack_from_tap;
-@@ -134,6 +137,7 @@ struct tcp_tap_conn {
  	uint8_t		ooo;
  	bool		peer_ws;
  	bool		fin_pending;

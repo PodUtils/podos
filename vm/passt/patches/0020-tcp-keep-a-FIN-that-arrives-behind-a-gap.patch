@@ -16,27 +16,15 @@ fin_seq in either tcp_data_from_tap() or tcp_sock_handler().
 vm/passt/edge.py covers a FIN behind a gap (with 2^32 sequence wrap) and a FIN
 at the exact advertised right edge.
 ---
- -          |   4 +++
  tcp.c      | 102 +++++++++++++++++++++++++++++------------------------
  tcp_conn.h |   4 +++
- 3 files changed, 63 insertions(+), 47 deletions(-)
- create mode 100644 -
+ 2 files changed, 59 insertions(+), 47 deletions(-)
 
-diff --git a/- b/-
-new file mode 100644
-index 0000000..1c254ec
---- /dev/null
-+++ b/-
-@@ -0,0 +1,4 @@
-+	.file	"288e25a53714c1e87734937c346472f8-stdin.c"
-+	.ident	"clang version 21.1.0"
-+	.section	".note.GNU-stack","",@progbits
-+	.addrsig
 diff --git a/tcp.c b/tcp.c
-index 5049a30..ac24395 100644
+index 11890ca..8c1e294 100644
 --- a/tcp.c
 +++ b/tcp.c
-@@ -2105,13 +2105,44 @@ static bool tcp_seq_valid(uint32_t seq, uint32_t ref)
+@@ -2121,13 +2121,44 @@ static bool tcp_seq_valid(uint32_t seq, uint32_t ref)
  }
  
  /* Both passes clip to the right edge advertised before the batch. */
@@ -83,7 +71,7 @@ index 5049a30..ac24395 100644
  /**
   * tcp_keep_from_tap() - Keep data from tap that the socket didn't get
   * @conn:	Connection pointer
-@@ -2145,7 +2176,7 @@ static void tcp_keep_from_tap(struct tcp_tap_conn *conn, const struct pool *p,
+@@ -2161,7 +2192,7 @@ static void tcp_keep_from_tap(struct tcp_tap_conn *conn, const struct pool *p,
  		if (!tcp_seq_valid(seq, conn->seq_from_tap))
  			continue;
  
@@ -92,7 +80,7 @@ index 5049a30..ac24395 100644
  		if (!len || SEQ_LE(seq + len, conn->seq_from_tap))
  			continue;
  
-@@ -2170,9 +2201,9 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+@@ -2186,9 +2217,9 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
  			     const struct pool *p, int idx,
  			     const struct timespec *now)
  {
@@ -105,7 +93,7 @@ index 5049a30..ac24395 100644
  	bool again = false;
  	uint16_t max_ack_seq_wnd = conn->wnd_from_tap;
  	uint32_t max_ack_seq = conn->seq_ack_from_tap;
-@@ -2276,18 +2307,20 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+@@ -2280,18 +2311,20 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
  		}
  
  		payload = len;
@@ -132,7 +120,7 @@ index 5049a30..ac24395 100644
  			} else {
  				again = true;
  			}
-@@ -2428,7 +2461,7 @@ out:
+@@ -2432,7 +2465,7 @@ out:
  		}
  	}
  
@@ -141,7 +129,7 @@ index 5049a30..ac24395 100644
  
  	if (SEQ_GT(conn->seq_max_from_tap, conn->seq_from_tap + fin)) {
  		int ret = 0;
-@@ -2451,9 +2484,8 @@ out:
+@@ -2455,9 +2488,8 @@ out:
  		conn_event(c, conn, TAP_FIN_ACKED, now);
  
  	if (fin) {
@@ -153,7 +141,7 @@ index 5049a30..ac24395 100644
  	} else {
  		/* The guest sends old data again when our ACK got lost. We have
  		 * recorded that ACK as sent, so nothing is due: without a new
-@@ -2828,37 +2860,6 @@ unsigned int tcp_tap_handler(const struct ctx *c, uint8_t pif, sa_family_t af,
+@@ -2832,37 +2864,6 @@ unsigned int tcp_tap_handler(const struct ctx *c, uint8_t pif, sa_family_t af,
  	if (conn->seq_ack_to_tap != conn->seq_from_tap)
  		ack_due = 1;
  
@@ -191,7 +179,7 @@ index 5049a30..ac24395 100644
  	if (ack_due)
  		conn_flag(c, conn, ACK_TO_TAP_DUE, now);
  
-@@ -3169,6 +3170,13 @@ void tcp_sock_handler(const struct ctx *c, union epoll_ref ref,
+@@ -3173,6 +3174,13 @@ void tcp_sock_handler(const struct ctx *c, union epoll_ref ref,
  				return;
  			}
  
@@ -206,7 +194,7 @@ index 5049a30..ac24395 100644
  			    SEQ_GT(conn->seq_max_from_tap, conn->seq_from_tap))
  				ret = tcp_ask_again(c, conn, now);
 diff --git a/tcp_conn.h b/tcp_conn.h
-index 0ae7f5c..7f45f4d 100644
+index 252a7f1..0ba5649 100644
 --- a/tcp_conn.h
 +++ b/tcp_conn.h
 @@ -39,8 +39,10 @@
@@ -215,7 +203,7 @@ index 0ae7f5c..7f45f4d 100644
   * @wnd_end:		Furthest advertised right edge, relative to ISN+1 before SYN-ACK
 + * @fin_seq:		Sequence occupied by a pending FIN
   * @ooo:		Slot for data that waits (tcp_ooo.c), or zero
-  * @peer_ws:		Guest included a valid window scale option
+  * @peer_ws:		Guest included a Window Scale option
 + * @fin_pending:	Waiting for data before fin_seq
   */
  struct tcp_tap_conn {

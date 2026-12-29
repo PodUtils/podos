@@ -8,19 +8,19 @@ bytes exceeded 256 KiB. Sparse small writes across distinct 4 KiB pages and
 successive slot owners could fault every page in all 16 slots (64 MiB) without
 crossing that byte threshold.
 
-Track distinct touched 4 KiB pages per slot in a bitmap and run MADV_DONTNEED
-when the count exceeds 256 KiB of pages. Release all touched slots on
-tcp_ooo_drop_all(). Common small reorders stay below 64 pages and avoid extra
-syscalls and page faults.
+Track distinct touched 4 KiB pages per slot in a bitmap and clear the bitmap
+only when MADV_DONTNEED succeeds above 64 pages (256 KiB). Release all touched
+slots on tcp_ooo_drop_all(). Common small reorders stay below 64 pages and
+avoid extra syscalls and page faults.
 
-vm/passt/edge.py covers sparse writes across 16 concurrent slots and 80
-successive slot owners.
+vm/passt/edge.py covers sparse writes across 16 waves of 16 concurrent slots
+and full-slot release on RST.
 ---
- tcp_ooo.c | 41 +++++++++++++++++++++++++++++++++++------
- 1 file changed, 35 insertions(+), 6 deletions(-)
+ tcp_ooo.c | 45 +++++++++++++++++++++++++++++++++++++--------
+ 1 file changed, 37 insertions(+), 8 deletions(-)
 
 diff --git a/tcp_ooo.c b/tcp_ooo.c
-index ae88ea4..bab4ff4 100644
+index ae88ea4..7c0dec3 100644
 --- a/tcp_ooo.c
 +++ b/tcp_ooo.c
 @@ -19,6 +19,7 @@
@@ -64,10 +64,12 @@ index ae88ea4..bab4ff4 100644
  
  	o = &tcp_ooo[conn->ooo - 1];
 -	if (o->touched > TCP_OOO_KEEP) {
-+	if (o->n_pages > TCP_OOO_KEEP_PAGES) {
- 		madvise(tcp_ooo_buf[conn->ooo - 1], TCP_OOO_SIZE,
- 			MADV_DONTNEED);
+-		madvise(tcp_ooo_buf[conn->ooo - 1], TCP_OOO_SIZE,
+-			MADV_DONTNEED);
 -		o->touched = 0;
++	if (o->n_pages > TCP_OOO_KEEP_PAGES &&
++	    !madvise(tcp_ooo_buf[conn->ooo - 1], TCP_OOO_SIZE,
++		     MADV_DONTNEED)) {
 +		memset(o->pages, 0, sizeof(o->pages));
 +		o->n_pages = 0;
  	}
@@ -81,8 +83,8 @@ index ae88ea4..bab4ff4 100644
 +	for (i = 0; i < TCP_OOO_SLOTS; i++) {
  		if (tcp_ooo[i].conn)
  			tcp_ooo_drop(tcp_ooo[i].conn);
-+		if (tcp_ooo[i].n_pages) {
-+			madvise(tcp_ooo_buf[i], TCP_OOO_SIZE, MADV_DONTNEED);
++		if (tcp_ooo[i].n_pages &&
++		    !madvise(tcp_ooo_buf[i], TCP_OOO_SIZE, MADV_DONTNEED)) {
 +			memset(tcp_ooo[i].pages, 0, sizeof(tcp_ooo[i].pages));
 +			tcp_ooo[i].n_pages = 0;
 +		}
@@ -123,3 +125,6 @@ index ae88ea4..bab4ff4 100644
  	if (iov_to_buf(data->iov, data->cnt, data->off + skip, buf + off,
  		       first) != first ||
  	    (len > first &&
+-- 
+2.56.1
+

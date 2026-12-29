@@ -86,6 +86,8 @@ def test_oow_guest(g, sport, isn, wscale, tag):
     shift = check.scale(opts)
     if wscale is None:
         check.need(shift == 0, f"{tag}: unscaled SYN gets no window scale option")
+    elif wscale > 14:
+        check.need(shift > 0, f"{tag}: WS={wscale} keeps scaling negotiated (shift={shift})")
     edge = g.window  # SYN-ACK window is unscaled (RFC 7323)
     srv, _ = s.accept()
     g.send(g.gw, sport, port, check.ACK, (isn + 1) & 0xFFFFFFFF, (peer + 1) & 0xFFFFFFFF)
@@ -124,7 +126,7 @@ def test_oow_host(passt, d, v6):
     starter = guest6.start if v6 else check.start
     p, g = starter(passt, d, "-t", f"{host}/{hport}:2200")
     try:
-        for wscale, label in ((8, "scaled"), (None, "unscaled")):
+        for wscale, label in ((8, "scaled"), (15, "ws15"), (None, "unscaled")):
             with socket.create_connection((host, hport), timeout=5) as c:
                 sp = c.getsockname()[1]
                 while True:
@@ -133,23 +135,30 @@ def test_oow_host(passt, d, v6):
                     if t and struct.unpack("!HH", t[:4]) == (sp, 2200):
                         break
                 dst = socket.inet_ntop(socket.AF_INET6, f[22:38]) if v6 else socket.inet_ntoa(f[26:30])
-                peer_isn, _, _, fl, syn_wnd = struct.unpack("!IIBBH", t[4:16])
+                peer_isn, _, off_b, fl, syn_wnd = struct.unpack("!IIBBH", t[4:16])
+                syn_opts = t[20:(off_b >> 4) * 4]
+                host_ws = check.scale(syn_opts) if wscale is not None else 0
                 check.need(fl & check.SYN and syn_wnd > 0, f"edge: host-{label}: host SYN carries unscaled window {syn_wnd}")
                 isn = 0xFFFFFF00  # wrap across 2^32
                 g.send(dst, 2200, sp, check.SYN | check.ACK, isn, (peer_isn + 1) & 0xFFFFFFFF, wscale=wscale, mss=1460)
                 fl2, _, ack2, _, _ = g.recv(2200)
                 check.need(fl2 & check.ACK and ack2 == ((isn + 1) & 0xFFFFFFFF), f"edge: host-{label}: handshake ACK")
-                # Out-of-window segment past syn_wnd + 200000 (wait: after ACK, window may grow; read current window)
-                # Send at offset beyond current advertised edge.
-                edge = max(syn_wnd, g.window << (wscale or 0))
-                # Use a huge offset inside 4 MiB ring but past edge when edge < 3 MiB
-                off = edge + 65536
-                if off < (3 << 20):
-                    g.send(dst, 2200, sp, check.ACK, (isn + 1 + off) & 0xFFFFFFFF, (peer_isn + 1) & 0xFFFFFFFF, b"BADHOST!")
-                    g.send(dst, 2200, sp, check.ACK, (isn + 1) & 0xFFFFFFFF, (peer_isn + 1) & 0xFFFFFFFF, b"OKHOST")
-                    got, _ = recv_all(c, 0.3)
-                    check.need(got == b"OKHOST", f"edge: host-{label}: host got {got!r}, dropped out-of-window bytes")
-                g.send(dst, 2200, sp, check.RST, (isn + 1 + 6) & 0xFFFFFFFF, (peer_isn + 1) & 0xFFFFFFFF)
+                edge = max(syn_wnd, g.window << host_ws)
+                # Send out-of-window data and a straddling segment across edge, then close the gap.
+                head_len = 64
+                if edge <= (2 << 20):
+                    g.send(dst, 2200, sp, check.ACK, (isn + 1 + edge + 4096) & 0xFFFFFFFF, (peer_isn + 1) & 0xFFFFFFFF, b"BADHOST!")
+                    g.send(dst, 2200, sp, check.ACK, (isn + 1 + edge - head_len) & 0xFFFFFFFF, (peer_isn + 1) & 0xFFFFFFFF, b"K" * head_len + b"X" * 64)
+                    pos = 0
+                    while pos < edge - head_len:
+                        chunk = min(1460, edge - head_len - pos)
+                        g.send(dst, 2200, sp, check.ACK, (isn + 1 + pos) & 0xFFFFFFFF, (peer_isn + 1) & 0xFFFFFFFF, b"A" * chunk)
+                        pos += chunk
+                    got, _ = recv_all(c, 0.4)
+                    want = b"A" * (edge - head_len) + b"K" * head_len
+                    check.need(got == want and b"X" not in got and b"BADHOST!" not in got,
+                               f"edge: host-{label}: kept {len(got)}/{len(want)} bytes, dropped out-of-window data")
+                g.send(dst, 2200, sp, check.RST, (isn + 1 + edge) & 0xFFFFFFFF, (peer_isn + 1) & 0xFFFFFFFF)
     finally:
         p.terminate()
         p.wait(5)
@@ -202,11 +211,46 @@ def test_bad_seq(g, sport, tag):
         g.send(g.gw, sport, u.port, check.ACK, (isn + 1) & 0xFFFFFFFF, (u.peer + 1) & 0xFFFFFFFF, b"OK")
         g.send(g.gw, sport, u.port, check.ACK, (isn + 1 + bad) & 0xFFFFFFFF, (u.peer + 1) & 0xFFFFFFFF, b"BADSEQ")
         acks = drain_acks(g, sport, u.shift, isn, 0.15)
-        check.need(all(a[0] == 2 for a in acks), f"{tag}: badseq offset {bad:#x}: acks={acks}")
+        check.need(len(acks) > 0 and all(a[0] == 2 for a in acks), f"{tag}: badseq offset {bad:#x}: acks={acks}")
     got, _ = recv_all(u.server, 0.3)
     check.need(got == b"OK", f"{tag}: incomparable sequence numbers left stream intact ({got!r})")
     g.send(g.gw, sport, u.port, check.RST, (isn + 3) & 0xFFFFFFFF, (u.peer + 1) & 0xFFFFFFFF)
     u.server.close()
+
+    # Keepalive in a multi-packet batch must still apply its piggybacked ACK.
+    s2 = guest6.listen() if g.gw == guest6.GW else socket.create_server(("127.0.0.1", 0))
+    p2 = s2.getsockname()[1]
+    g.send(g.gw, sport + 1, p2, check.SYN, 50000, wscale=None, mss=1460)
+    _, pseq, _, _, _ = g.recv(sport + 1)
+    srv2, _ = s2.accept()
+    g.send(g.gw, sport + 1, p2, check.ACK, 50001, (pseq + 1) & 0xFFFFFFFF)
+    want_down = b"D" * 70000
+    threading.Thread(target=srv2.sendall, args=(want_down,), daemon=True).start()
+    got_down = b""
+    g.s.settimeout(0.4)
+    while len(got_down) < 65535:
+        try:
+            _, _, _, chunk, _ = g.recv(sport + 1)
+            got_down += chunk
+        except TimeoutError:
+            break
+    # Send guest data (stale ACK) followed by keepalive (advancing ACK) in one burst.
+    g.send(g.gw, sport + 1, p2, check.ACK, 50001, (pseq + 1) & 0xFFFFFFFF, b"UP")
+    g.send(g.gw, sport + 1, p2, check.ACK, 50000, (pseq + 1 + len(got_down)) & 0xFFFFFFFF)
+    end = time.time() + 1.5
+    while len(got_down) < len(want_down) and time.time() < end:
+        try:
+            _, _, _, chunk, _ = g.recv(sport + 1)
+            got_down += chunk
+        except TimeoutError:
+            break
+    g.s.settimeout(5)
+    up_got, _ = recv_all(srv2, 0.3)
+    check.need(up_got == b"UP" and len(got_down) == len(want_down),
+               f"{tag}: keepalive in batch kept data ({up_got!r}) and advanced ACK ({len(got_down)}/{len(want_down)})")
+    g.send(g.gw, sport + 1, p2, check.RST, 50003, (pseq + 1 + len(got_down)) & 0xFFFFFFFF)
+    srv2.close()
+    s2.close()
 
 
 def test_ooo_rss(p, g):
@@ -327,14 +371,15 @@ def test_gap_zero_and_stall(p, g, tag):
     # Gap during zero window
     u = slow.Upload(g, 5700, MSS, isn=5000)
     u.go(0.3)
-    if u.limit - u.acked >= 2:
-        u.send(b"G", u.acked + 1)
-        before = drain_acks(g, 5700, u.shift, 5000, 0.2)
-        u.read()
-        after = drain_acks(g, 5700, u.shift, 5000, 0.8)
-        open_acks = [a for a in after if a[1] >= MSS]
-        check.need(len(before) <= 2 and gap.repeated(open_acks) >= 3,
-                   f"{tag}: gapzero: {len(before)} zero-wnd ACKs, then {gap.repeated(open_acks)} repeated open-wnd ACKs")
+    check.need(u.window < MSS and u.limit - u.acked >= 2,
+               f"{tag}: gapzero: window shut ({u.window}) with room {u.limit - u.acked} inside wnd_end")
+    u.send(b"G", u.acked + 1)
+    before = drain_acks(g, 5700, u.shift, 5000, 0.2)
+    u.read()
+    after = drain_acks(g, 5700, u.shift, 5000, 0.8)
+    open_acks = [a for a in after if a[1] >= MSS]
+    check.need(len(before) <= 2 and gap.repeated(open_acks) >= 3,
+               f"{tag}: gapzero: {len(before)} zero-wnd ACKs, then {gap.repeated(open_acks)} repeated open-wnd ACKs")
     u.server.close()
 
     # SIGSTOP stall > 1 s: re-asks when new out-of-order data arrives after SIGCONT
@@ -423,6 +468,7 @@ def main(argv):
                 test_oow_guest(g, 5300, 1000, 8, f"{tag}: scaled")
                 test_oow_guest(g, 5301, 0xFFFFF000, 8, f"{tag}: wrap")
                 test_oow_guest(g, 5302, 2000, None, f"{tag}: unscaled")
+                test_oow_guest(g, 5303, 2500, 15, f"{tag}: ws15")
                 test_fin_gap(g, 5310, 3000, f"{tag}: normal")
                 test_fin_gap(g, 5312, 0xFFFFFF80, f"{tag}: wrap")
                 test_bad_seq(g, 5320, tag)
