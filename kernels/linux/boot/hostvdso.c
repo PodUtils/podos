@@ -58,20 +58,45 @@ static int peek(uintptr_t p, uint64_t *v)
 }
 
 // The field of the stub data that the arch data of the guest vvar names.
+// Read [vvar] bounds from /proc/self/maps so a nearby stack page under ASLR
+// is never scanned, and require the pointer to lie above the guest vDSO
+// (in the stub data page, above TASK_SIZE).
 static uintptr_t host_field(void)
 {
-	uintptr_t vdso = getauxval(AT_SYSINFO_EHDR), p;
-	uint64_t v, f;
+	uintptr_t vdso = getauxval(AT_SYSINFO_EHDR), lo = 0, hi = 0, p;
+	char line[256];
+	FILE *f;
+	uint64_t v, fval;
 
 	if (!vdso)
 		return 0;
-	for (p = vdso - 16 * 4096; p < vdso; p += 8) {
+	f = fopen("/proc/self/maps", "r");
+	if (f) {
+		while (fgets(line, sizeof(line), f)) {
+			unsigned long a, b;
+
+			if (!strstr(line, "[vvar]"))
+				continue;
+			if (sscanf(line, "%lx-%lx", &a, &b) == 2 && b <= vdso) {
+				lo = a;
+				hi = b;
+				break;
+			}
+		}
+		fclose(f);
+	}
+	if (!lo || lo >= hi) {
+		// Fallback if /proc is not mounted: the 4 vvar pages below vDSO.
+		lo = vdso - 4 * 4096;
+		hi = vdso;
+	}
+	for (p = lo; p < hi; p += 8) {
 		if (!peek(p, &v)) {
 			p |= 4095;	// the page is not readable: the next page
 			p -= 7;
 			continue;
 		}
-		if (v >= 0x7f0000000000ULL && v < 0x800000000000ULL && !(v & 7) && peek(v, &f))
+		if (v > vdso && v < 0x800000000000ULL && !(v & 7) && peek(v, &fval))
 			return v;
 	}
 	return 0;
@@ -118,9 +143,11 @@ static int child(int strict)
 		syscall(SYS_clock_gettime, CLOCK_PROCESS_CPUTIME_ID, &s);
 		if (rc != 0 || s.tv_sec - h.tv_sec > 1 || h.tv_sec > s.tv_sec) {
 			printf("podos-boot: hostvdso: CPUTIME through the host vDSO: call %d, rc %ld, %lld.%09ld s%s; "
-			       "system call %lld.%09ld s; at %p, page %#llx\n", i, rc, (long long)h.tv_sec, h.tv_nsec,
+			       "system call %lld.%09ld s; field %#lx fn %#lx; at %p, page %#llx\n", i, rc,
+			       (long long)h.tv_sec, h.tv_nsec,
 			       h.tv_sec == 0x5a5a5a5a5a5a5a5aLL ? " (nothing was written)" : "",
-			       (long long)s.tv_sec, s.tv_nsec, (void *)&h, page_entry(&h));
+			       (long long)s.tv_sec, s.tv_nsec, (unsigned long)field, (unsigned long)fn,
+			       (void *)&h, page_entry(&h));
 			return 1;
 		}
 	}
