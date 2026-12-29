@@ -6,18 +6,20 @@ Fix remaining hostfs identity, revalidation, and concurrent O_APPEND defects
 - Add hostfs_d_revalidate() for regular files so stat(), access(), and O_PATH
   opens see a replacement file after a host rename while the old file stays
   open (T-273). Directories and negative dentries stay fast in RCU walk.
+  Transient stat errors propagate instead of dropping valid dentries.
 - In hostfs_first_fd(), propagate stat_fd() errors and reject identity
   mismatches with -ESTALE. Capture pre-open stat on pinned /proc/self/fd opens
   so host overlay copy-up keeps the inode valid.
 - In hostfs_open(), propagate stat_fd() and hostfs_named() errors instead of
   granting success on failure.
-- In reopen_file(), resolve linked files beneath the share root via
-  open_file_or_dir_stat() and verify device and inode against the held FD.
+- In reopen_file(), detect readlink truncation, resolve linked files beneath
+  the share root via open_file_or_dir_stat(), and verify device and inode.
 - In hostfs_refresh(), skip page invalidation when a stat answer is already
   obsolete.
 - For O_APPEND writes, lazily open a host O_APPEND write-only descriptor
-  (hi->append_fd) and write via writev() on a host thread, flushing any dirty
-  mapped pages first. Concurrent host and guest O_APPEND loses zero bytes.
+  (hi->append_fd), propagate non-ENOSYS errors, write via writev() on a host
+  thread, flush dirty mapped pages first, and record this FD's own post-write
+  position via lseek64(SEEK_CUR) without double-counting ki_pos.
 
 Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
 ---
@@ -47,17 +49,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  extern int lseek_file(int fd, long long offset, int whence);
 --- a/fs/hostfs/hostfs_user.c
 +++ b/fs/hostfs/hostfs_user.c
-@@ -28,6 +28,9 @@
- #ifndef SYS_faccessat2
- #define SYS_faccessat2 439
- #endif
-+#ifndef RWF_APPEND
-+#define RWF_APPEND 0x00000010
-+#endif
- 
- /*
-  * No call of the guest leaves the directory of its share. The guest can make
-@@ -156,19 +159,32 @@
+@@ -156,19 +156,32 @@
   * now, and there the open alone can act: look first, then open what was seen.
   * A host with no /proc leaves a moment between the two.
   */
@@ -91,7 +83,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  	} else if (!fd) {
  		fd = beneath(root, path, flags | O_NONBLOCK | O_NOCTTY);
  		err = fd < 0 ? 0 : may_open(fd, flags, special);
-@@ -181,6 +197,11 @@
+@@ -181,6 +194,11 @@
  	return fd;
  }
  
@@ -103,7 +95,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  /* The directory of a share. Its path has no symbolic link. */
  int open_share(const char *path)
  {
-@@ -406,44 +427,70 @@
+@@ -406,44 +424,70 @@
  	return err;
  }
  
@@ -145,16 +137,16 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  		return -ESTALE;
 +	if (st.st_nlink) {
 +		char *at = uml_kmalloc(2 * PATH_MAX, UM_GFP_KERNEL), *top, *rel = NULL;
-+		int n, m;
++		ssize_t n, m;
 +
 +		if (!at)
 +			return -ENOMEM;
 +		top = at + PATH_MAX;
 +		self_path(self, sizeof(self), fd);
-+		n = readlink(self, at, PATH_MAX - 1);
++		n = readlink(self, at, PATH_MAX);
 +		self_path(self, sizeof(self), root);
-+		m = readlink(self, top, PATH_MAX - 1);
-+		if (n > 0 && m > 0) {
++		m = readlink(self, top, PATH_MAX);
++		if (n > 0 && n < PATH_MAX && m > 0 && m < PATH_MAX) {
 +			at[n] = '\0';
 +			if (m == 1 && top[0] == '/')
 +				rel = at[0] == '/' ? at + 1 : at;
@@ -197,7 +189,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  {
  	int mode = 0;
  
-@@ -457,7 +504,12 @@
+@@ -457,7 +501,12 @@
  
  	if (append)
  		mode |= O_APPEND;
@@ -211,7 +203,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  }
  
  void *open_dir(int root, char *path, int *err_out)
-@@ -514,18 +566,23 @@
+@@ -514,18 +563,24 @@
  }
  
  /* An array of struct iovec, which it changes. How much the host took, or its error when that is nothing. */
@@ -226,8 +218,8 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
 +		*end_size = -1;
  	while (n) {
 -		ssize_t r = pwritev(fd, v, n, *offset);
--
 +		ssize_t r = append ? writev(fd, v, n) : pwritev(fd, v, n, *offset);
+ 
  		if (r < 0 && errno == EINTR)
  			continue;
 -		if (r <= 0)
@@ -240,15 +232,16 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  		*offset += r;
  		done += r;
  		for (; n && r >= (ssize_t)v->iov_len; v++, n--)
-@@ -535,9 +592,20 @@
+@@ -535,9 +590,21 @@
  			v->iov_len -= r;
  		}
  	}
 +	if (done && append && end_size) {
-+		struct stat64 st;
++		/* Use this FD's own post-write position, not concurrent host appends. */
++		off64_t pos = lseek64(fd, 0, SEEK_CUR);
 +
-+		if (!fstat64(fd, &st))
-+			*end_size = st.st_size;
++		if (pos >= 0)
++			*end_size = pos;
 +	}
  	return done;
  }
@@ -437,7 +430,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  }
  
  /* The file has these bytes, and is as long as that at least. What the host has said about it before this is old: hostfs_refresh(). */
-@@ -826,6 +839,88 @@
+@@ -826,6 +839,91 @@
   * The bytes of a write() go to the host before it returns, and only these bytes: the host may use the file too. The pages in the cache get them on
   * the way. They stay locked until the host has them.
   */
@@ -472,19 +465,22 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
 +	size_t cap = min_t(size_t, iov_iter_count(from), HOSTFS_PIECES * PAGE_SIZE);
 +	char *buf;
 +
-+	if (afd < 0)
++	if (afd < 0) {
++		if (afd != -ENOSYS)
++			return afd;
 +		afd = HOSTFS_I(inode)->fd;
++	}
 +	if (mapping->nrpages) {
 +		err = filemap_write_and_wait(mapping);
 +		if (err)
 +			return err;
 +	}
-+	buf = kvmalloc(cap, GFP_KERNEL);
++	buf = kvmalloc(cap, GFP_KERNEL_ACCOUNT);
 +	if (!buf)
 +		return -ENOMEM;
 +	while (iov_iter_count(from) && !err) {
 +		size_t want = min_t(size_t, iov_iter_count(from), cap), copied;
-+		struct hostfs_run r = { .fd = afd, .append = use_append, .pos = iocb->ki_pos + written, .end_size = -1 };
++		struct hostfs_run r = { .fd = afd, .append = use_append, .pos = iocb->ki_pos, .end_size = -1 };
 +		struct kvec v;
 +
 +		if (fatal_signal_pending(current)) {
@@ -506,7 +502,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
 +			err = r.ret < 0 ? r.ret : -EIO;
 +		}
 +		if (r.ret > 0) {
-+			loff_t new_end = r.end_size >= 0 ? r.end_size : (iocb->ki_pos + written + r.ret);
++			loff_t new_end = r.end_size >= 0 ? r.end_size : (iocb->ki_pos + r.ret);
 +
 +			written += r.ret;
 +			if (mapping->nrpages) {
@@ -526,16 +522,17 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  static ssize_t hostfs_perform_write(struct kiocb *iocb, struct iov_iter *from)
  {
  	struct address_space *mapping = iocb->ki_filp->f_mapping;
-@@ -835,6 +930,8 @@
+@@ -835,6 +933,9 @@
  	ssize_t written = 0, err = 0;
  	struct hostfs_run r;
  
 +	if ((iocb->ki_flags & IOCB_APPEND) || HOSTFS_SB(inode->i_sb)->append)
 +		return hostfs_perform_append(iocb, from);
++
  	hostfs_run_init(&r, DIV_ROUND_UP(offset_in_page(iocb->ki_pos) + min_t(size_t, iov_iter_count(from), HOSTFS_PIECES * PAGE_SIZE), PAGE_SIZE),
  			GFP_KERNEL);
  	r.fd = HOSTFS_I(inode)->fd;
-@@ -998,12 +1095,15 @@
+@@ -998,12 +1099,15 @@
   */
  static void hostfs_refresh(struct inode *inode, int root, char *name)
  {
@@ -551,7 +548,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  	/*
  	 * Another length: the page at the old end has zeros behind it, and the host has bytes there now. Or the pages behind the new end would come back
  	 * when the file grows again. Pages with something for the host stay.
-@@ -1063,7 +1163,7 @@
+@@ -1063,7 +1167,7 @@
  	}
  
  	mutex_lock(&HOSTFS_I(inode)->open_mutex);
@@ -560,7 +557,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  		fd = -1;
  	mutex_unlock(&HOSTFS_I(inode)->open_mutex);
  	/* The host has the file already, and it is open here. */
-@@ -1518,6 +1618,42 @@
+@@ -1518,6 +1622,42 @@
  	.get_link	= hostfs_get_link,
  };
  
@@ -586,7 +583,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
 +	err = stat_file(host_root(inode->i_sb), name, &st);
 +	__putname(name);
 +	if (err)
-+		return 0;
++		return (err == -ENOENT || err == -ENOTDIR || err == -ESTALE) ? 0 : err;
 +	if (hostfs_inode_test(inode, &st))
 +		return 1;
 +	fd = READ_ONCE(HOSTFS_I(inode)->fd);
@@ -603,7 +600,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
  {
  	struct inode *root_inode;
-@@ -1529,6 +1665,7 @@
+@@ -1529,6 +1669,7 @@
  	sb->s_op = &hostfs_sbops;
  	sb->s_xattr = hostfs_xattrs;
  	sb->s_d_flags = DCACHE_DONTCACHE;

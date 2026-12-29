@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,7 +31,7 @@ static long old_size, size;
 static enum what did;
 static long at, len;
 static long rounds, calls;
-static volatile int stop;
+static atomic_int stop;
 
 static long now_ms(void)
 {
@@ -45,7 +46,7 @@ static void *others(void *unused)
 	struct stat st;
 
 	(void)unused;
-	while (!stop) {
+	while (!atomic_load(&stop)) {
 		if (random() % 4)
 			stat("/h/f.two", &st);
 		else
@@ -268,12 +269,13 @@ int main(void)
 	if (mount("none", "/h", "hostfs", 0, "/") ||
 	    (mount("none", "/h2", "hostfs", 0, "/,writethrough") && mount("none", "/h2", "hostfs", 0, "/"))) {
 		printf("hostwrite: fuzz: no hostfs: %s\n", strerror(errno));
+	} else if (pthread_create(&t, NULL, others, NULL) != 0) {
+		printf("hostwrite: fuzz: pthread_create failed\n");
 	} else {
-		pthread_create(&t, NULL, others, NULL);
 		end = now_ms() + seconds * 1000;
 		for (bad = 0; !bad && now_ms() < end;)
 			bad = a_round();
-		stop = 1;
+		atomic_store(&stop, 1);
 		pthread_join(t, NULL);
 		printf("hostwrite: fuzz: %ld rounds with %ld calls\n", rounds, calls);
 	}
