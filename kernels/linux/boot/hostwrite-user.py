@@ -19,11 +19,21 @@ def begins(name):
 
 
 def main(argv):
-    if len(argv) != 4 or argv[1] != "add":
+    if len(argv) != 4 or argv[1] not in ("add", "append"):
         print(__doc__, file=sys.stderr)
         return 64
     if not begins(argv[2]):
         return 1
+    if argv[1] == "append":
+        fd = os.open(argv[3] + "/race", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        try:
+            for i in range(1000):
+                os.write(fd, f"H{i:08d}\n".encode())
+                if i % 10 == 0:
+                    time.sleep(0.001)
+        finally:
+            os.close(fd)
+        return 0
     with open(argv[3] + "/shared", "a") as f:
         f.write("host\n")
     os.rename(argv[3] + "/out", argv[3] + "/../out")

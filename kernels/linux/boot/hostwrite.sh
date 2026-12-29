@@ -12,6 +12,8 @@
 #   edges      a short write() beside older bytes sends nothing else to the host; a
 #              line that the host adds to an open file is there or not, and never zeros
 #   names      a look at the other name of a file does not cut it
+#   append     concurrent host and guest O_APPEND loses zero bytes (T-230, 0185)
+#   fuzz       random pwrite/append/mmap/truncate/rename/hardlink rounds (hostwrite-fuzz.c)
 # HOSTWRITE_ONLY="NAME ...": these boots only, for work on one of them.
 # Exit codes: 0 pass, 1 fail, 64 usage.
 set -euo pipefail
@@ -24,6 +26,8 @@ here="$(cd "$(dirname "$0")" && pwd)" words=("$@")
 rm -rf "${d:?}" && mkdir -p "$d/root" "$d/tmp"
 "$zig" cc -target x86_64-linux-musl -static -Os -Wall -Werror -o "$d/root/init" "$here/hostwrite-init.c"
 (cd "$d/root" && echo init | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$d/init.cpio.gz"
+"$zig" cc -target x86_64-linux-musl -static -Os -Wall -Werror -o "$d/root/init" "$here/hostwrite-fuzz.c"
+(cd "$d/root" && echo init | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$d/fuzz.cpio.gz"
 fail() {
 	grep -a '^hostwrite: ' "$log" >&2 || tail -n 8 "$log" | cut -c1-200 >&2
 	echo "boot check $name: fail: hostwrite: $*" >&2
@@ -37,7 +41,7 @@ begin() { # begin NAME: an empty share and a new log
 # The kernel is the leader of its own group: a kill of the group leaves nothing of it.
 # SIGXFSZ as most hosts have it: a parent that ignores it hides what the boot "error" does to the kernel (T-271).
 start() {
-	TMPDIR="$d/tmp" setsid env --default-signal=XFSZ "$image" mem=256M "$@" "${words[@]}" "hostfs=$d/share" "initrd=$d/init.cpio.gz" \
+	TMPDIR="$d/tmp" setsid env --default-signal=XFSZ "$image" mem=256M "$@" "${words[@]}" "hostfs=$d/share" "initrd=$d/${initrd:-init.cpio.gz}" \
 		con0=fd:0,fd:1 con=null "uml_dir=$d/uml" umid=hostwrite panic=-1 </dev/null >"$log" 2>&1 &
 	pid=$!
 }
@@ -77,7 +81,31 @@ boot_names() {
 	ends || fail "names: exit $rc"
 }
 
-for b in ${HOSTWRITE_ONLY:-error edges names}; do "boot_$b"; done
+boot_append() {
+	begin append
+	start mode=append
+	user append & k=$!
+	ends || fail "append: exit $rc"
+	wait "$k" || fail "append: the host did not finish appending"
+	python3 -I -c '
+import sys
+data = open(sys.argv[1], "rb").read()
+lines = data.splitlines()
+g = sum(1 for l in lines if l.startswith(b"G") and len(l) == 9)
+h = sum(1 for l in lines if l.startswith(b"H") and len(l) == 9)
+if len(data) != 20000 or g != 1000 or h != 1000:
+    print(f"append: {len(data)} bytes, g={g}/1000, h={h}/1000", file=sys.stderr)
+    sys.exit(1)
+' "$d/share/race" || fail "append: concurrent host and guest O_APPEND lost bytes"
+}
+
+boot_fuzz() {
+	begin fuzz
+	initrd="fuzz.cpio.gz" start seconds="${HOSTWRITE_FUZZ_S:-5}" seed=42
+	ends || fail "fuzz: exit $rc"
+}
+
+for b in ${HOSTWRITE_ONLY:-error edges names append fuzz}; do "boot_$b"; done
 [ -z "${HOSTWRITE_ONLY:-}" ] || { echo "boot check $name: hostwrite: only the boots $HOSTWRITE_ONLY ran, and passed"; exit 0; }
 echo "boot check $name: hostwrite: an error of the host reaches the program; a line of the host, a rename and a second name leave each byte where it belongs${words[*]:+: ${words[*]}}"
 rm -rf "${d:?}"

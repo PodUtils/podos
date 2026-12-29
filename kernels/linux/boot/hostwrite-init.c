@@ -131,14 +131,26 @@ static int rotate(void)
 	mkdir("/h2", 0755);
 	if (mount("none", "/h2", "hostfs", 0, "/") || put("/h/w", "", O_CREAT) || put("/h/r", "old", O_CREAT))
 		return 1;
-	// It is open to write here, and somebody reads the name
+	// It is open to write here, and somebody reads, stats, or opens O_PATH on the name (T-273, T-274)
 	fd = open("/h/w", O_WRONLY);
-	if (write(fd, "old", 3) != 3 || rename("/h2/w", "/h2/w.1") || put("/h2/w", "new", O_CREAT | O_EXCL))
+	if (write(fd, "old", 3) != 3 || rename("/h2/w", "/h2/w.1") || put("/h2/w", "new_longer", O_CREAT | O_EXCL))
 		return 1;
-	bad = !has("/h/w", "new");	// a new reader gets what has the name now
+	bad = 0;
+	if (stat("/h/w", &st) || st.st_size != 10) {
+		printf("hostwrite: edges: stat(/h/w) after rename says %ld, want 10\n", (long)st.st_size);
+		bad++;
+	}
+	int pfd = open("/h/w", O_PATH);
+	if (pfd < 0 || fstat(pfd, &st) || st.st_size != 10) {
+		printf("hostwrite: edges: O_PATH(/h/w) after rename says %ld, want 10\n", (long)st.st_size);
+		bad++;
+	}
+	if (pfd >= 0)
+		close(pfd);
+	bad += !has("/h/w", "new_longer");	// a new reader gets what has the name now
 	if (write(fd, "more", 4) != 4 || close(fd))
 		return 1;
-	bad += !has("/h2/w.1", "oldmore") + !has("/h2/w", "new");
+	bad += !has("/h2/w.1", "oldmore") + !has("/h2/w", "new_longer");
 	// Somebody knows the file, but it is not open here, when another one gets its name
 	if (put("/h2/p", "old", O_CREAT) || (fd = open("/h/p", O_PATH)) < 0 || rename("/h2/p", "/h2/p.1") ||
 	    put("/h2/p", "a longer one", O_CREAT | O_EXCL))
@@ -296,6 +308,25 @@ static int names(void)
 	return lost;
 }
 
+static int append_race(void)
+{
+	int fd = open("/h/race", O_WRONLY | O_CREAT | O_APPEND, 0644);
+	char b[32];
+
+	if (fd < 0)
+		return 1;
+	printf("hostwrite: begins\n");
+	for (int i = 0; i < 1000; i++) {
+		int n = snprintf(b, sizeof(b), "G%08d\n", i);
+
+		if (write(fd, b, n) != n)
+			return 1;
+		if (i % 10 == 0)
+			usleep(1000);
+	}
+	return close(fd) != 0;
+}
+
 int main(void)
 {
 	const char *mode = getenv("mode");
@@ -318,6 +349,8 @@ int main(void)
 		bad = edges();
 	else if (!strcmp(mode, "names"))
 		bad = names();
+	else if (!strcmp(mode, "append"))
+		bad = append_race();
 	printf("\n%s\n", bad ? "PODOS-BOOT-FAIL" : "PODOS-BOOT-OK");
 	sync();
 	reboot(RB_POWER_OFF);
