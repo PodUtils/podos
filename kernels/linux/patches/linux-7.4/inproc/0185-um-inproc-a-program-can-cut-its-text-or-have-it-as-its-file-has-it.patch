@@ -1,0 +1,258 @@
+Subject: [PATCH] um: inproc: a program can cut its text or keep it as its file has it
+
+1. When a program unmaps part of a PIE or shared-library text, replaces it
+   with another mapping, or removes exec permission from it, stubs in the
+   removed pages would cause SIGSEGV from remaining text pages. Record
+   leaving text ranges before __mmap_complete() and check them after
+   um_image_choose() and um_vma_map() have placed the new mapping. Walk
+   all contiguous adjacent mappings covering the range; if any part is
+   missing or non-exec, restore file bytes across all remaining text
+   mappings beside it.
+2. Add personality(2) flag UM_TEXT_AS_FILE (0x10000000) so a program and
+   its children keep unchanged file text without syscall-jump rewrites.
+
+---
+ arch/um/include/asm/inproc.h | 10 +++++++
+ arch/um/inproc/image.c       |  2 ++
+ arch/um/inproc/image.h       |  6 ++++
+ arch/um/inproc/mm.c          | 69 ++++++++++++++++++++++++++++++++++++++++++++
+ arch/um/inproc/patch.c       |  2 +-
+ mm/vma.c                     | 24 +++++++++++++++
+ mm/vma.h                     |  1 +
+ 7 files changed, 113 insertions(+), 1 deletion(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index 0b1ab65..cae844b 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -55,8 +55,10 @@ struct mm_struct;
+ struct vm_area_struct;
+ struct vm_fault;
+ struct folio;
++struct address_space;
+ struct file;
+ struct inode;
++struct um_image;
+ struct uml_pt_regs;
+ struct um_hproc;
+ struct um_vcpu;
+@@ -335,6 +337,14 @@ void um_unmap_user(void);
+ void um_vma_map(struct vm_area_struct *vma, unsigned long start, unsigned long end, bool populate);
+ void um_vma_unmap(struct vm_area_struct *vma, unsigned long start, unsigned long end);
+ bool um_replace_at_once(struct mm_struct *mm, unsigned long len);
++struct um_text_gone {
++	struct address_space *mapping;
++	struct um_image *img;
++	unsigned long base;
++	u64 from, to;
++};
++bool um_text_gone_note(struct vm_area_struct *gone, struct um_text_gone *g);
++void um_text_gone_check(struct mm_struct *mm, const struct um_text_gone *g);
+ void um_vma_protect(struct vm_area_struct *vma, unsigned long start, unsigned long end);
+ unsigned long um_vma_move(struct vm_area_struct *old_vma, struct vm_area_struct *new_vma, unsigned long from, unsigned long to,
+ 			  unsigned long len);
+diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
+index 1183505..1e1429e 100644
+--- a/arch/um/inproc/image.c
++++ b/arch/um/inproc/image.c
+@@ -474,6 +474,8 @@ static bool um_loads(struct mm_struct *mm)
+ 	unsigned long nr = current->thread.regs.regs.syscall;
+ 	int i;
+ 
++	if (unlikely(current->personality & UM_TEXT_AS_FILE))
++		return false;
+ 	if (nr == __NR_execve || nr == __NR_execveat || (current->flags & PF_KTHREAD))
+ 		return true;
+ 	for (i = 0; i + 1 < AT_VECTOR_SIZE && mm->saved_auxv[i] != AT_NULL; i += 2)
+diff --git a/arch/um/inproc/image.h b/arch/um/inproc/image.h
+index 9bdeb90..6e0c85f 100644
+--- a/arch/um/inproc/image.h
++++ b/arch/um/inproc/image.h
+@@ -6,6 +6,12 @@
+ #include <linux/mutex.h>
+ #include <linux/time64.h>
+ 
++/*
++ * A flag of personality(2): this program, its children and what they load get each text as its file has it. For a program that checks,
++ * copies or translates its own code. Its system calls trap, 1.3 us each. No other use of the bit is known to Linux.
++ */
++#define UM_TEXT_AS_FILE	0x10000000
++
+ #define UM_CHUNK_SHIFT	18	/* a program file is copied 256 KiB at a time */
+ #define UM_CHUNK_SIZE	(1UL << UM_CHUNK_SHIFT)
+ 
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index eaec002..2e273ef 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -1030,6 +1030,11 @@ void um_vma_protect(struct vm_area_struct *vma, unsigned long start, unsigned lo
+ 		mutex_lock(&vma->vm_mm->context.map_lock);
+ 		um_debug_sites(vma->vm_mm, vma, start, NULL, end - start, UM_DEBUG_PROTECT);
+ 		mutex_unlock(&vma->vm_mm->context.map_lock);
++	} else if ((vma->vm_flags & (VM_EXEC | VM_UMIMG | VM_UMFILE)) == VM_UMIMG) {
++		struct um_text_gone gone;
++
++		if (um_text_gone_note(vma, &gone))
++			um_text_gone_check(vma->vm_mm, &gone);
+ 	}
+ 	if (vma->anon_vma && um_touch_ptes(vma->vm_mm, start, end, _PAGE_NEEDSYNC))
+ 		um_tlb_flush_now(vma->vm_mm);
+@@ -1622,6 +1627,70 @@ out:
+ 	mutex_unlock(&img->lock);
+ }
+ 
++static bool um_same_text_vma(struct vm_area_struct *vma, struct address_space *mapping, unsigned long base)
++{
++	return (vma->vm_flags & (VM_UMIMG | VM_UMFILE)) == VM_UMIMG && vma->vm_file &&
++	       vma->vm_file->f_mapping == mapping && vma->vm_start - (vma->vm_pgoff << PAGE_SHIFT) == base;
++}
++
++/* Record a PIE or shared-library text range that is leaving or losing exec permission. */
++bool um_text_gone_note(struct vm_area_struct *gone, struct um_text_gone *g)
++{
++	struct mm_struct *mm = gone->vm_mm;
++	struct um_image *img;
++	u64 from, to, text, text_end;
++
++	if ((gone->vm_flags & (VM_UMIMG | VM_UMFILE)) != VM_UMIMG || !gone->vm_file || mm->context.exec ||
++	    !(img = READ_ONCE(file_inode(gone->vm_file)->i_um_image)))
++		return false;
++	if (img->elf != 1 || img->fixed || !READ_ONCE(img->nr_sites))
++		return false;
++	from = (u64)gone->vm_pgoff << PAGE_SHIFT;
++	to = from + (gone->vm_end - gone->vm_start);
++	text = round_down(img->text_start, PAGE_SIZE);
++	text_end = round_up(img->text_end, PAGE_SIZE);
++	from = max(from, text);
++	to = min(to, text_end);
++	if (from >= to)
++		return false;
++	*g = (struct um_text_gone){
++		.mapping = gone->vm_file->f_mapping,
++		.img = img,
++		.base = gone->vm_start - ((u64)gone->vm_pgoff << PAGE_SHIFT),
++		.from = from,
++		.to = to,
++	};
++	return true;
++}
++
++/*
++ * Check after the new mapping is in place (with VM_UMIMG set): if contiguous matching executable mappings
++ * still cover [base + from, base + to), nothing of the text was lost (e.g. a loader mapping text over the
++ * whole file). Otherwise restore file bytes in all remaining text mappings beside it in [base + text, base + text_end).
++ */
++void um_text_gone_check(struct mm_struct *mm, const struct um_text_gone *g)
++{
++	struct vm_area_struct *vma;
++	u64 text = round_down(g->img->text_start, PAGE_SIZE);
++	u64 text_end = round_up(g->img->text_end, PAGE_SIZE);
++	unsigned long cur = g->base + g->from, want_end = g->base + g->to;
++	VMA_ITERATOR(vmi, mm, cur);
++
++	for_each_vma_range(vmi, vma, want_end) {
++		if (vma->vm_start > cur || !(vma->vm_flags & VM_EXEC) || !um_same_text_vma(vma, g->mapping, g->base))
++			break;
++		cur = vma->vm_end;
++		if (cur >= want_end)
++			return;
++	}
++	vma_iter_init(&vmi, mm, g->base + text);
++	mutex_lock(&mm->context.map_lock);
++	for_each_vma_range(vmi, vma, g->base + text_end)
++		if (um_same_text_vma(vma, g->mapping, g->base))
++			um_debug_sites(mm, vma, vma->vm_start, NULL, vma->vm_end - vma->vm_start, UM_DEBUG_PROTECT);
++	mutex_unlock(&mm->context.map_lock);
++}
++
+ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
+ {
+ 	struct vm_area_struct *vma = vmf->vma;
+diff --git a/arch/um/inproc/patch.c b/arch/um/inproc/patch.c
+index 92e6d01..2b54a7f 100644
+--- a/arch/um/inproc/patch.c
++++ b/arch/um/inproc/patch.c
+@@ -1356,7 +1356,7 @@ void um_patch_syscall(unsigned long ip)
+ 	bool promote = false;
+ 	u64 pos;
+ 
+-	if (!um_patching || test_thread_flag(TIF_SINGLESTEP) || ip >= TASK_SIZE || um_kernel_addr(ip) || !mmap_read_trylock(mm))
++	if (!um_patching || unlikely(current->personality & UM_TEXT_AS_FILE) || test_thread_flag(TIF_SINGLESTEP) || ip >= TASK_SIZE || um_kernel_addr(ip) || !mmap_read_trylock(mm))
+ 		return;
+ 	vma = vma_lookup(mm, ip);
+ 	if (vma && (vma->vm_flags & (VM_UMIMG | VM_EXEC | VM_WRITE)) == (VM_UMIMG | VM_EXEC)) {
+diff --git a/mm/vma.c b/mm/vma.c
+index a4050cb..57b4f45 100644
+--- a/mm/vma.c
++++ b/mm/vma.c
+@@ -1454,6 +1454,14 @@ static void vms_complete_munmap_vmas(struct vma_munmap_struct *vms,
+ 		return;
+ 
+ #ifdef CONFIG_UML_INPROC
++	if (!vms->um_mmap) {
++		struct um_text_gone gone;
++
++		mas_set(mas_detach, 0);
++		mas_for_each(mas_detach, vma, ULONG_MAX)
++			if (um_text_gone_note(vma, &gone))
++				um_text_gone_check(mm, &gone);
++	}
+ 	if (!vms->um_replaced) {
+ 		mas_set(mas_detach, 0);
+ 		mas_for_each(mas_detach, vma, ULONG_MAX)
+@@ -1668,6 +1676,7 @@ static void init_vma_munmap(struct vma_munmap_struct *vms,
+ {
+ #ifdef CONFIG_UML_INPROC
+ 	vms->um_replaced = false;
++	vms->um_mmap = false;
+ #endif
+ 	vms->vmi = vmi;
+ 	vms->vma = vma;
+@@ -3107,6 +3116,10 @@ static unsigned long __mmap_region(struct file *file, unsigned long addr,
+ 	};
+ 	bool allocated_new = false;
+ 	int error;
++#ifdef CONFIG_UML_INPROC
++	struct um_text_gone um_gone[8];
++	int um_ngone = 0, um_i;
++#endif
+ 
+ 	map.check_ksm_early = can_set_ksm_flags_early(&map);
+ 
+@@ -3142,6 +3155,15 @@ static unsigned long __mmap_region(struct file *file, unsigned long addr,
+ #ifdef CONFIG_UML_INPROC
+ 	/* the new mapping replaces the old ones at the host in one call, unless that would take long */
+ 	map.vms.um_replaced = um_vma_is_host(vma) && um_replace_at_once(vma->vm_mm, len);
++	map.vms.um_mmap = true;
++	if (map.vms.nr_pages) {
++		struct vm_area_struct *old;
++
++		mas_set(&map.mas_detach, 0);
++		mas_for_each(&map.mas_detach, old, ULONG_MAX)
++			if (um_ngone < ARRAY_SIZE(um_gone) && um_text_gone_note(old, &um_gone[um_ngone]))
++				um_ngone++;
++	}
+ #endif
+ 	__mmap_complete(&map, vma);
+ 
+@@ -3157,6 +3179,8 @@ static unsigned long __mmap_region(struct file *file, unsigned long addr,
+ #ifdef CONFIG_UML_INPROC
+ 	um_image_choose(vma);
+ 	um_vma_map(vma, addr, addr + len, false);
++	for (um_i = 0; um_i < um_ngone; um_i++)
++		um_text_gone_check(mm, &um_gone[um_i]);
+ #endif
+ 
+ 	return addr;
+diff --git a/mm/vma.h b/mm/vma.h
+index 11a5dd5..785bad4 100644
+--- a/mm/vma.h
++++ b/mm/vma.h
+@@ -43,6 +43,7 @@ struct unlink_vma_file_batch {
+ struct vma_munmap_struct {
+ #ifdef CONFIG_UML_INPROC
+ 	bool um_replaced;		/* a new host mapping covers all of it */
++	bool um_mmap;			/* __mmap_region() checks text loss after the new mapping is ready */
+ #endif
+ 	struct vma_iterator *vmi;
+ 	struct vm_area_struct *vma;     /* The first vma to munmap */

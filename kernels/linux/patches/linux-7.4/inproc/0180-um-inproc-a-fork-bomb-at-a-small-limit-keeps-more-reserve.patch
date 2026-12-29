@@ -1,0 +1,143 @@
+Subject: [PATCH] um: inproc: a fork bomb at a small limit keeps more reserve
+
+At a real 3000 MiB cgroup limit (v2bomb), a fork bomb can drain the 375 MiB
+reserve faster than the guard stops and reaps it. The host OOM killer then
+ends one process in about 1 of 20 runs.
+
+While a crowd stays blamed on a small limit, keep a larger reserve, wake
+fewer processes per round, raise the background alarm threshold during active
+growth, end the full deficit when headroom drops below half the reserve, and
+act without extra reclaim rounds when no cache stays.
+
+Also fix three review items in the guard: check um_host_late and
+um_exact_broken after the retry look and recompute growth, lock the task
+before reading comm in um_note_ended(), and use <= on the walk timestamp in
+um_held_pick().
+
+---
+ arch/um/inproc/held.c   |  2 +-
+ arch/um/inproc/memory.c | 41 +++++++++++++++++++++++++++++++++--------
+ 2 files changed, 34 insertions(+), 9 deletions(-)
+
+diff --git a/arch/um/inproc/held.c b/arch/um/inproc/held.c
+index 8df6e6d..33abfad 100644
+--- a/arch/um/inproc/held.c
++++ b/arch/um/inproc/held.c
+@@ -157,7 +157,7 @@ struct task_struct *um_held_pick(unsigned long growth, unsigned long before, u64
+ 		for (i = 0; i < um_nr_held_marks; i++)
+ 			if (um_held_marks[i].pid == task_pid_nr(t) && um_held_marks[i].born == t->start_time)
+ 				break;
+-		if (task_pid_nr(t) > um_held_reached && t->start_time < um_held_when)
++		if (task_pid_nr(t) > um_held_reached && t->start_time <= um_held_when)
+ 			pages = 0;		/* it was there already, and nobody knows what it had: a mark is of a walk before the last */
+ 		else if (i < um_nr_held_marks)
+ 			pages -= min(pages, um_held_marks[i].pages);
+diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
+index af59115..d8555f0 100644
+--- a/arch/um/inproc/memory.c
++++ b/arch/um/inproc/memory.c
+@@ -1295,7 +1295,7 @@ static bool um_memory_go(bool all)
+ 		slept = true;
+ 		um_host_look();
+ 		guest = um_guest_used();
+-		if ((um_host_hard < low && um_host_rest + (long)(low / 16) < from) || guest + um_private_sum + um_grown(guest, true) > limit) {
++		if ((um_host_hard < low && um_host_rest + (long)(um_crowd_blamed() ? low / 32 : low / 16) < from) || guest + um_private_sum + um_grown(guest, true) > limit) {
+ 			/* um_memory_stop(), but it would wake them all. A new stop: some have run, and what they share is to be seen again */
+ 			um_nr_stops++;
+ 			um_stopped = um_stop_began = jiffies;
+@@ -1304,7 +1304,10 @@ static bool um_memory_go(bool all)
+ 			return true;
+ 		}
+ 		/* with more than the reserve left as many as can take 16 MiB each from it: 10000 at 32 in 10 ms were asleep for 11 s */
+-		n = max_t(unsigned long, UM_GO_AT_ONCE, (um_host_avail - min(um_host_avail, low)) / (SZ_16M >> PAGE_SHIFT));
++		if (um_crowd_blamed())
++			n = max_t(unsigned long, UM_GO_AT_ONCE / 2, (um_host_avail - min(um_host_avail, low)) / (SZ_32M >> PAGE_SHIFT));
++		else
++			n = max_t(unsigned long, UM_GO_AT_ONCE, (um_host_avail - min(um_host_avail, low)) / (SZ_16M >> PAGE_SHIFT));
+ 	}
+ 	return slept;
+ }
+@@ -1729,7 +1732,9 @@ static void um_note_ended(void)
+ 				;
+ 			if (i < um_nr_old_victims)
+ 				continue;
++			task_lock(t);
+ 			snprintf(name, sizeof(name), "%d:%s", task_pid_nr(t), t->comm);
++			task_unlock(t);
+ 			for (; *p; p++)
+ 				if (*p <= ' ' || *p > '~')
+ 					*p = '_';
+@@ -1886,7 +1891,7 @@ static unsigned long um_crowd_want(struct task_struct *first, unsigned long lack
+ 	um_crowd_times = id == session && um_crowd_blamed() ? min(um_crowd_times + 1, 3) : 0;
+ 	session = id;
+ 	um_crowd_ended = jiffies | 1;
+-	return (um_host_hard < UM_LAST ? lack : lack / 2) << um_crowd_times;
++	return (um_host_hard < um_host_low() / 2 || um_crowd_times ? lack : lack / 2) << um_crowd_times;
+ }
+ 
+ static void um_end_for_host(unsigned long growth)
+@@ -1905,10 +1910,13 @@ static void um_end_for_host(unsigned long growth)
+ 		um_share_all = true;
+ 		um_private_look(true);
+ 		um_host_look();		/* a program of the host can have ended in this second */
++		if (um_host_late || um_exact_broken)
++			return;
+ 		low = um_host_low();
+ 		if (um_host_hard + low / 16 >= low)
+ 			return;
+ 		lack = low - um_host_hard;
++		growth = um_programs() - min(um_programs(), um_mark);
+ 		pick = um_pick(growth, lack);
+ 	}
+ 	if (!pick)
+@@ -2288,10 +2296,16 @@ static unsigned long um_host_soft(void)
+ 
+ static unsigned long um_host_low(void)
+ {
++	unsigned long low;
++
+ 	if (um_low_mib)
+ 		return (unsigned long)um_low_mib << (20 - PAGE_SHIFT);
+ 	/* an eighth, and 900 MiB on a large host too: a part of its size would be 8 GiB of 256, and end a program with 7 GiB free */
+-	return min(um_host_total / 8, 900UL << (20 - PAGE_SHIFT));
++	low = min(um_host_total / 8, 900UL << (20 - PAGE_SHIFT));
++	/* a small limit needs more room while a fork bomb is still blamed */
++	if (um_crowd_blamed() && low < (SZ_512M >> PAGE_SHIFT))
++		low = min(low + min(low / 2, (192UL << (20 - PAGE_SHIFT))), um_host_total / 4);
++	return low;
+ }
+ 
+ /* The guard sleeps; how long was it at work? A round that takes seconds is one in which who waits for it waits too. */
+@@ -2541,7 +2555,12 @@ static int um_memory_thread(void *unused)
+ 		um_nr_looks++;
+ 		um_look_cost += ktime_get_ns() - now;
+ 		um_shm_check();
+-		WRITE_ONCE(um_alarm_below, um_host_avail < 2 * low ? low / 2 : 0);
++		if (um_host_avail >= 2 * low)
++			WRITE_ONCE(um_alarm_below, 0);
++		else if (um_crowd_blamed() || blamed_growth || grew)
++			WRITE_ONCE(um_alarm_below, min(low - low / 8, max(low / 2, (unsigned long)max(taken, 0L) * 2 + (SZ_128M >> PAGE_SHIFT))));
++		else
++			WRITE_ONCE(um_alarm_below, low / 2);
+ 		if (um_host_late && um_host_avail < 2 * low && now - um_host_late > 200 * NSEC_PER_MSEC && now - um_host_late < 10 * NSEC_PER_SEC) {
+ 			um_memory_stop(max(um_memory_full, UM_STOP_GROWING));	/* the host does not even say what it has. Not for ever */
+ 		}
+@@ -2718,9 +2737,15 @@ static int um_memory_thread(void *unused)
+ 				gave = 0;
+ 				gave_since = jiffies;
+ 			}
+-			if (um_nothing_left || time_after(jiffies, gave_since + HZ) || (um_host_hard < UM_LAST && got < lack / 2))
+-				/* the host has nothing left and there is nothing to give: the next round, which has the exact look, ends somebody */
+-				hungry = um_nothing_left && um_host_hard < UM_LAST ? max(hungry + 1, 2) : hungry + 1;
++			if (um_nothing_left || time_after(jiffies, gave_since + HZ) || (um_host_hard < UM_LAST && got < lack / 2)) {
++				/* with nothing left to give, act before the host runs dry */
++				if (um_nothing_left && um_crowd_blamed() && um_host_hard < low / 2)
++					hungry = 3;
++				else if (um_nothing_left && (um_host_hard < UM_LAST + max(taken, 0L) || um_crowd_blamed()))
++					hungry = max(hungry + 1, 2);
++				else
++					hungry++;
++			}
+ 			else
+ 				hungry = 0;
+ 			if (hungry > 2) {

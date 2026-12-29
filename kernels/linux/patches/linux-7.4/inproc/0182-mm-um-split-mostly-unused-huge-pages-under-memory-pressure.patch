@@ -1,0 +1,57 @@
+Subject: [PATCH] mm: um: split mostly-unused huge pages under memory pressure
+
+With transparent_hugepage/enabled=always, a program that writes little in
+many places gets 2 MiB for each arena and can die at a small memory.max
+for unused zero subpages. Linux splits underused huge pages under pressure
+only when khugepaged/max_ptes_none is below 511.
+
+For UML, treat a huge page with more than four fifths zero subpages (409 of
+512) as underused in thp_underused() when max_ptes_none is at its default.
+This leaves khugepaged collapse defaults unchanged when there is no pressure,
+and shrink_underused=0 still disables it.
+
+---
+ mm/huge_memory.c | 15 ++++++++++++---
+ 1 file changed, 12 insertions(+), 3 deletions(-)
+
+diff --git a/mm/huge_memory.c b/mm/huge_memory.c
+index 52a5f85..dcc30b3 100644
+--- a/mm/huge_memory.c
++++ b/mm/huge_memory.c
+@@ -4756,9 +4756,18 @@ static unsigned long deferred_split_count(struct shrinker *shrink,
+ static bool thp_underused(struct folio *folio)
+ {
+ 	int num_zero_pages = 0, num_filled_pages = 0;
++	unsigned int most = READ_ONCE(khugepaged_max_ptes_none);
+ 	int i;
+ 
+-	if (khugepaged_max_ptes_none == HPAGE_PMD_NR - 1)
++	/*
++	 * By default khugepaged makes a huge page of one used page, and nothing
++	 * is underused. UML programs with many sparse arenas can be ended at a
++	 * small memory.max for unused zero subpages. Split a huge page under
++	 * memory pressure when more than four fifths of it are zero.
++	 */
++	if (IS_ENABLED(CONFIG_UML) && most == HPAGE_PMD_NR - 1)
++		most = HPAGE_PMD_NR * 4 / 5;
++	if (most == HPAGE_PMD_NR - 1)
+ 		return false;
+ 
+ 	if (folio_contain_hwpoisoned_page(folio))
+@@ -4766,14 +4775,14 @@ static bool thp_underused(struct folio *folio)
+ 
+ 	for (i = 0; i < folio_nr_pages(folio); i++) {
+ 		if (pages_identical(folio_page(folio, i), ZERO_PAGE(0))) {
+-			if (++num_zero_pages > khugepaged_max_ptes_none)
++			if (++num_zero_pages > most)
+ 				return true;
+ 		} else {
+ 			/*
+ 			 * Another path for early exit once the number
+ 			 * of non-zero filled pages exceeds threshold.
+ 			 */
+-			if (++num_filled_pages >= HPAGE_PMD_NR - khugepaged_max_ptes_none)
++			if (++num_filled_pages >= HPAGE_PMD_NR - most)
+ 				return false;
+ 		}
+ 	}

@@ -1,0 +1,269 @@
+Subject: [PATCH] um: inproc: size the signal stack from AT_MINSIGSTKSZ
+
+A fixed 24 KiB signal stack holds four AVX-512 frames (3.1 KiB each), but on
+an AMX host AT_MINSIGSTKSZ can reach 11-12 KiB so three nested frames exceed
+24 KiB and the host ends the process with SIGSEGV.
+
+Read AT_MINSIGSTKSZ at startup (with um.minsigstksz= for testing) and scale
+the per-thread block from 32 KiB up to 128 KiB (power of two) so the signal
+stack always holds at least four frames, and scale the low-headroom guard to
+match. Non-AMX hosts keep the 32 KiB block size with no extra memory cost.
+
+---
+ arch/um/include/asm/inproc.h |  5 +++++
+ arch/um/inproc/cpu.c         |  2 +-
+ arch/um/inproc/host.c        | 48 +++++++++++++++++++++++++++++++++++---------
+ arch/um/inproc/trap.c        | 12 +++++------
+ arch/um/inproc/user.c        | 19 ++++++++++++++++++
+ arch/um/inproc/user.h        |  1 +
+ 6 files changed, 71 insertions(+), 16 deletions(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index cae844b..9a4ca5f 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -40,7 +40,9 @@
+ #define UM_IN_IDLE	2	/* nothing: it waits, and handoff_sp says where it goes on */
+ 
+ #define UM_HT_SHIFT	15
++#define UM_HT_MAX_SHIFT	17	/* up to 128 KiB block (120 KiB signal stack) for AMX hosts */
+ #define UM_HT_SIZE	(1 << UM_HT_SHIFT)
++#define UM_HT_MAX_SIZE	(1 << UM_HT_MAX_SHIFT)
+ #define HT_PARK_SP	0
+ 
+ #ifndef __ASSEMBLER__
+@@ -266,6 +268,9 @@ void um_mm_lost(struct mm_struct *mm);
+ void __noreturn um_end_guest(int code);
+ bool um_end_now(void);
+ extern u32 um_sig_most;
++extern unsigned int um_ht_shift;
++extern unsigned long um_ht_size, um_sig_min_free;
++unsigned long um_host_minsigstksz(void);
+ extern unsigned long um_nr_usr2;
+ void um_end_soon(int code);
+ void um_checkpointed(void (*fn)(void *), void *arg);
+diff --git a/arch/um/inproc/cpu.c b/arch/um/inproc/cpu.c
+index 902f9a9..8217932 100644
+--- a/arch/um/inproc/cpu.c
++++ b/arch/um/inproc/cpu.c
+@@ -547,7 +547,7 @@ void __init smp_prepare_cpus(unsigned int max_cpus)
+ 
+ 		if (cpu == smp_processor_id())
+ 			continue;
+-		block = (void *)__get_free_pages(GFP_KERNEL | __GFP_ZERO, UM_HT_SHIFT - PAGE_SHIFT);
++		block = (void *)__get_free_pages(GFP_KERNEL | __GFP_ZERO, um_ht_shift - PAGE_SHIFT);
+ 		stack = (void *)__get_free_pages(GFP_KERNEL | __GFP_ZERO, 4);
+ 		if (!block || !stack)
+ 			panic("um: no memory for CPU %d", cpu);
+diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
+index b8c1040..a26c491 100644
+--- a/arch/um/inproc/host.c
++++ b/arch/um/inproc/host.c
+@@ -46,8 +46,24 @@ int um_main_pid;
+ int um_pin = 1;
+ u32 um_vm_gen;
+ static struct um_hproc um_hp0;
+-static char um_ht0[UM_HT_SIZE] __aligned(UM_HT_SIZE);
+-static char um_zyg_block[UM_HT_SIZE] __aligned(UM_HT_SIZE);
++static char um_ht0[UM_HT_MAX_SIZE] __aligned(UM_HT_MAX_SIZE);
++static char um_zyg_block[UM_HT_MAX_SIZE] __aligned(UM_HT_MAX_SIZE);
++unsigned int um_ht_shift = UM_HT_SHIFT;
++unsigned long um_ht_size = UM_HT_SIZE;
++unsigned long um_sig_min_free = 4096;
++static unsigned long um_minsigstksz_arg;
++
++static int __init um_minsigstksz_setup(char *line, int *add)
++{
++	unsigned long val;
++
++	*add = 0;
++	if (!kstrtoul(line, 0, &val))
++		um_minsigstksz_arg = val;
++	return 0;
++}
++__uml_setup("um.minsigstksz=", um_minsigstksz_setup,
++"um.minsigstksz=BYTES\n    Minimum host signal frame size used to size thread signal stacks.\n\n");
+ 
+ static arch_spinlock_t um_list_lock = __ARCH_SPIN_LOCK_UNLOCKED;
+ static struct um_hthread *um_ht_free;
+@@ -364,7 +380,7 @@ int um_host_prealloc(int threads)
+ 		local_irq_restore(flags);
+ 	}
+ 	while (READ_ONCE(um_nr_ht) < um_ht_low + um_ht_more + threads) {
+-		struct um_hthread *ht = (void *)__get_free_pages(GFP_KERNEL, UM_HT_SHIFT - PAGE_SHIFT);
++		struct um_hthread *ht = (void *)__get_free_pages(GFP_KERNEL, um_ht_shift - PAGE_SHIFT);
+ 
+ 		if (!ht)
+ 			return -ENOMEM;
+@@ -402,7 +418,7 @@ static void um_stock_now(void)
+ 
+ 	if (!READ_ONCE(um_nr_hp) && (hp = um_block_now(get_order(sizeof(*hp)))))
+ 		um_hp_put(hp);
+-	for (n = 0; READ_ONCE(um_nr_ht) <= um_ht_reserve && n < 8 && (ht = um_block_now(UM_HT_SHIFT - PAGE_SHIFT)); n++)
++	for (n = 0; READ_ONCE(um_nr_ht) <= um_ht_reserve && n < 8 && (ht = um_block_now(um_ht_shift - PAGE_SHIFT)); n++)
+ 		um_ht_put(ht);
+ }
+ 
+@@ -436,7 +452,7 @@ static void um_thread_setup(struct um_hthread *ht)
+ {
+ 	stack_t ss = {
+ 		.ss_sp = (void *)((unsigned long)ht + 8192),
+-		.ss_size = UM_HT_SIZE - 8192,
++		.ss_size = um_ht_size - 8192,
+ 	};
+ 
+ 	ht->tid = hsys3(__NR_gettid, 0, 0, 0);
+@@ -912,7 +928,7 @@ static void um_spare_put(struct um_hproc *hp, struct um_hthread *ht)
+ /* SIGUSR2: somebody needs one more thread in this process (trap.c) */
+ void um_spawn_thread(void)
+ {
+-	struct um_hthread *self = (void *)((unsigned long)__builtin_frame_address(0) & ~(UM_HT_SIZE - 1UL));
++	struct um_hthread *self = (void *)((unsigned long)__builtin_frame_address(0) & ~(um_ht_size - 1UL));
+ 	struct um_hproc *hp = self->hp;
+ 	struct um_hthread *ht, *next;
+ 	long err = 0;
+@@ -1069,7 +1085,7 @@ static struct um_hthread *um_claim(struct um_hproc *hp, struct um_vcpu *v, bool
+ 			int want = min(atomic_read(&hp->users) - (READ_ONCE(hp->detached) ? 0 : 1), UM_HP_SLOTS);
+ 
+ 			if (atomic_inc_return(&hp->coming) + atomic_read(&hp->nslots) <= want &&
+-			    ((ht = um_ht_get(0)) || (ht = um_block_now(UM_HT_SHIFT - PAGE_SHIFT)))) {
++			    ((ht = um_ht_get(0)) || (ht = um_block_now(um_ht_shift - PAGE_SHIFT)))) {
+ 				um_ht_init(ht);
+ 				if (cmpxchg(&hp->spare, NULL, ht)) {
+ 					um_ht_put(ht);
+@@ -1629,7 +1645,7 @@ static u64 um_tsc0, um_ns0;		/* a pair of times, taken by the reaper */
+  */
+ static void um_show_signals(struct um_hthread *ht)
+ {
+-	unsigned long from = (unsigned long)ht + 8192, top = (unsigned long)ht + UM_HT_SIZE, a;
++	unsigned long from = (unsigned long)ht + 8192, top = (unsigned long)ht + um_ht_size, a;
+ 	int n = 0;
+ 
+ 	um_hprintf("um:  thread %d, last step %s, go %d running %d, signal stack %lx-%lx, most in use %u of %lu\n", ht->tid,
+@@ -2596,11 +2612,25 @@ static void __noreturn um_zyg_entry(void)
+ 	unreachable();
+ }
+ 
++static void um_ht_size_init(void)
++{
++	unsigned long minsz = max(um_host_minsigstksz(), um_minsigstksz_arg);
++	unsigned long need = 8192 + 4 * max(minsz, 4096UL);
++	unsigned int shift = UM_HT_SHIFT;
++
++	while (shift < UM_HT_MAX_SHIFT && (1UL << shift) < need)
++		shift++;
++	um_ht_shift = shift;
++	um_ht_size = 1UL << shift;
++	um_sig_min_free = max(4096UL, minsz);
++}
++
+ int um_host_boot(void)
+ {
+ 	struct um_hthread *z = (void *)um_zyg_block;
+ 	long pid;
+ 
++	um_ht_size_init();
+ 	um_main_pid = hsys3(__NR_getpid, 0, 0, 0);
+ 	atomic_set(&um_hp0.users, 1);
+ 	um_hp0.pid = um_main_pid;
+@@ -2643,7 +2673,7 @@ static int um_stats_show(struct seq_file *m, void *unused)
+ 	seq_printf(m, "processes: fork %lu zygote %lu recycled %lu exited %lu pool %d (empty %d); blocks: process %d thread %d; vmalloc generation %u\n",
+ 		   um_nr_fork, um_nr_zyg, um_nr_recycled, um_nr_exited, um_nr_pool, um_nr_clean, um_nr_hp, um_nr_ht, um_vm_gen);
+ 	seq_printf(m, "no thread for a guest CPU: %lu waits for a turn, %lu times gave way, %lu calls by the CPU inside\n", um_nr_turns, um_nr_ways, um_nr_inside);
+-	seq_printf(m, "signal stack: at most %u of %d bytes in use; %lu requests for one more thread\n", um_sig_most, UM_HT_SIZE - 8192, um_nr_usr2);
++	seq_printf(m, "signal stack: at most %u of %lu bytes in use; %lu requests for one more thread\n", um_sig_most, um_ht_size - 8192, um_nr_usr2);
+ 	for_each_online_cpu(cpu) {
+ 		struct um_vcpu *v = &um_vcpus[cpu];
+ 
+diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
+index 098e323..edcffb4 100644
+--- a/arch/um/inproc/trap.c
++++ b/arch/um/inproc/trap.c
+@@ -627,7 +627,7 @@ static __always_inline void um_signal_in(int sig, struct siginfo *si, struct uco
+ 	bool in_image = sc->ip >= UM_IMAGE_START && sc->ip < (unsigned long)_end && !um_is_stub(sc->ip);
+ 	struct um_vcpu *v;
+ 	struct um_kframe *f;
+-	u32 used = (unsigned long)ht + UM_HT_SIZE - (unsigned long)uc;
++	u32 used = (unsigned long)ht + um_ht_size - (unsigned long)uc;
+ 	bool gs_call = sc->ip >= (unsigned long)um_entry_gs && sc->ip < (unsigned long)um_entry_gs_end;
+ 
+ 	/*
+@@ -635,8 +635,8 @@ static __always_inline void um_signal_in(int sig, struct siginfo *si, struct uco
+ 	 * more in, um_kicks_on(), which returns), SIGUSR2. When there is no room for one more like this one, say so while there is a handler:
+ 	 * the host would end the process without a word. On a helper thread, which has no such stack, "ht" is no block.
+ 	 */
+-	if (used < UM_HT_SIZE - 8192 && um_kernel_addr((unsigned long)ht) && ht->tid) {
+-		if (unlikely((unsigned long)uc - ((unsigned long)ht + 8192) < 4096)) {
++	if (used < um_ht_size - 8192 && um_kernel_addr((unsigned long)ht) && ht->tid) {
++		if (unlikely((unsigned long)uc - ((unsigned long)ht + 8192) < um_sig_min_free)) {
+ 			um_hprintf("um: the signal stack of thread %d is full: %u bytes, signal %d, ip %lx sp %lx: the guest ends\n", ht->tid, used,
+ 				   sig, (unsigned long)sc->ip, (unsigned long)sc->sp);
+ 			um_end_guest(UM_EXIT_LOST);
+@@ -759,7 +759,7 @@ static __always_inline void um_signal_in(int sig, struct siginfo *si, struct uco
+ 		}
+ 		/* the request stays in v->pending until interrupts are enabled */
+ 		if (!v->irq_on || (sc->ip >= (unsigned long)um_entry_start && sc->ip < (unsigned long)um_entry_end) ||
+-		    (sc->sp > (unsigned long)ht && sc->sp <= (unsigned long)ht + UM_HT_SIZE))
++		    (sc->sp > (unsigned long)ht && sc->sp <= (unsigned long)ht + um_ht_size))
+ 			return;
+ 		v->nr_kick++;
+ 	} else if (sig == SIGSEGV && sc->trapno == 14 && sc->cr2 >= start_vm && sc->cr2 < end_vm) {
+@@ -786,14 +786,14 @@ static __always_inline void um_signal_in(int sig, struct siginfo *si, struct uco
+ 
+ static void __used um_signal(int sig, struct siginfo *si, struct ucontext *uc)
+ {
+-	struct um_hthread *ht = (void *)((unsigned long)__builtin_frame_address(0) & ~(UM_HT_SIZE - 1UL));
++	struct um_hthread *ht = (void *)((unsigned long)__builtin_frame_address(0) & ~(um_ht_size - 1UL));
+ 	unsigned long gs = 0, ip = uc->uc_mcontext.ip;
+ 	bool foreign = false;
+ 
+ 	/* the host leaves AC of the program set: the first access here that is not aligned would be the end of the machine */
+ 	asm volatile("pushq $2\n\tpopfq" : : : "cc", "memory");
+ 	/* the base of the program is there only in its own code, and in the last steps of um_exit_full. A helper thread has no block. */
+-	if ((unsigned long)ht + UM_HT_SIZE - (unsigned long)uc < UM_HT_SIZE - 8192 && um_kernel_addr((unsigned long)ht) && ht->tid &&
++	if ((unsigned long)ht + um_ht_size - (unsigned long)uc < um_ht_size - 8192 && um_kernel_addr((unsigned long)ht) && ht->tid &&
+ 	    READ_ONCE(ht->running)) {
+ 		asm volatile("rdgsbase %0" : "=r" (gs));
+ 		if (likely(gs == (unsigned long)ht->vcpu)) {
+diff --git a/arch/um/inproc/user.c b/arch/um/inproc/user.c
+index 7203d13..3707270 100644
+--- a/arch/um/inproc/user.c
++++ b/arch/um/inproc/user.c
+@@ -279,6 +279,25 @@ void um_prepare_libc(void)
+ unsigned long um_host_vdso_base(void) { return getauxval(AT_SYSINFO_EHDR); }
+ 
+ /* __vdso_clock_gettime of the host, which is mapped at the same address in every process */
++#ifndef AT_MINSIGSTKSZ
++#define AT_MINSIGSTKSZ 51
++#endif
++
++unsigned long um_host_minsigstksz(void)
++{
++	unsigned long sz = getauxval(AT_MINSIGSTKSZ), v;
++	int i;
++
++	for (i = 1; i < main_argc; i++) {
++		if (!strncmp(main_argv[i], "um.minsigstksz=", 15)) {
++			v = strtoul(main_argv[i] + 15, NULL, 0);
++			if (v > sz)
++				sz = v;
++		}
++	}
++	return sz;
++}
++
+ unsigned long um_host_vdso_clock_gettime(void)
+ {
+ 	unsigned long base = getauxval(AT_SYSINFO_EHDR), load = 0;
+diff --git a/arch/um/inproc/user.h b/arch/um/inproc/user.h
+index d98bca7..7e0d518 100644
+--- a/arch/um/inproc/user.h
++++ b/arch/um/inproc/user.h
+@@ -19,6 +19,7 @@ void um_prepare_libc(void);
+ void um_stop_rseq(void);
+ int um_run_main(void (*fn)(int, char **, char **), int argc, char **argv, char **envp);
+ unsigned long um_host_vdso_clock_gettime(void);
++unsigned long um_host_minsigstksz(void);
+ void um_io_done(void);
+ extern unsigned char um_init_xstate[];
+ 

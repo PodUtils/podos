@@ -57,8 +57,12 @@ twice jit 600 0
 wait jit 60
 sleep 3
 # One byte in each 2 MiB of a GiB, under a limit of 64 MiB: the program is not ended for memory
-# that it does not use. (With transparent_hugepage/enabled=always Linux ends it on each kernel.)
+# that it does not use. Also with transparent_hugepage=always (T-260).
 = sparse 30000 28000 2048 nobody 20000 none=cannot.write
+sparse sparse 1024 64
+wait sparse 60
+sleep 1
+= sparsethp 30000 28000 2048 nobody 20000 none=cannot.write transparent_hugepage=always
 sparse sparse 1024 64
 wait sparse 60
 sleep 1
@@ -178,6 +182,16 @@ wait taker 60
 sleep 6
 # The guest is full of pipes, and the host is short too.
 = rpipesfull 6000 2700 2560 hog 1
+take idle 900 0 0
+ready idle 60
+take small 40 0 0
+ready small 60
+sleep 3
+pipes hog 2400 500
+wait hog 60
+sleep 14
+# The guest is full of pipes, while the host still has room (T-262): only hog is ended.
+= rpipesfullguest 6000 4000 2560 hog 1000 state=ok,full
 take idle 900 0 0
 ready idle 60
 take small 40 0 0
