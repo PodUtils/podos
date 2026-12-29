@@ -32,7 +32,7 @@ diff --git a/virt/kvm/pfncache.c b/virt/kvm/pfncache.c
 -		gpc->valid = false;
 +		if (gpc->valid) {
 +			gpc->valid = false;
-+			if (gpc->vcpu) {
++			if (gpc->vcpu && (gpc->usage & KVM_GUEST_USES_PFN)) {
 +				if (!evict_vcpus) {
 +					evict_vcpus = true;
 +					bitmap_zero(vcpu_bitmap, KVM_MAX_VCPUS);

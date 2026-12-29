@@ -7,15 +7,16 @@ while _sigio_handler() still holds a pointer to it in its stack event
 batch. A stale event then wakes the new file. With time travel enabled,
 a queued reg->event can also remain pending on the retired entry.
 
-Count active _sigio_handler() batches and advance a completion epoch
-when the active count returns to zero. Record the required epoch when an
-entry retires (and cancel any queued time-travel event), and reuse an
-entry only once that epoch has passed.
+Count active _sigio_handler() batches per epoll batch and advance a
+completion epoch when the active count returns to zero. Record the
+required epoch when an entry retires, cancel any queued time-travel
+event based on event.pending, and reuse an entry only once that epoch
+has passed.
 
 Origin: podos, T-336 (2026-12-26 reader finding on 0170).
 ---
- arch/um/kernel/irq.c | 42 +++++++++++++++++++++++++++++++++++++-----
- 1 file changed, 37 insertions(+), 5 deletions(-)
+ arch/um/kernel/irq.c | 49 +++++++++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 44 insertions(+), 5 deletions(-)
 
 diff --git a/arch/um/kernel/irq.c b/arch/um/kernel/irq.c
 --- a/arch/um/kernel/irq.c
@@ -37,26 +38,32 @@ diff --git a/arch/um/kernel/irq.c b/arch/um/kernel/irq.c
  static DECLARE_BITMAP(irqs_allocated, UM_LAST_SIGNAL_IRQ);
  static bool irqs_suspended;
  #ifdef CONFIG_UML_TIME_TRAVEL_SUPPORT
-@@ -225,6 +228,8 @@ static void _sigio_handler(struct uml_pt_regs *regs,
- 	if (!irqs_suspended)
- 		irq_do_pending_events(timetravel_handlers_only);
+@@ -232,9 +235,14 @@ static void _sigio_handler(struct uml_pt_regs *regs,
+ 		 * IO for a specific fd by executing os_del_epoll_fd(fd) before
+ 		 * we do any changes to the actual data structures
+ 		 */
++		atomic_inc(&sigio_active);
++		smp_mb__after_atomic();
+ 		n = os_waiting_for_events_epoll(ev, UM_IO_EVENTS);
  
-+	atomic_inc(&sigio_active);
-+	smp_mb__after_atomic();
- 	while (1) {
- 		/* This is now lockless - epoll keeps back-referencesto the irqs
- 		 * which have trigger it so there is no need to walk the irq
-@@ -250,6 +255,9 @@ static void _sigio_handler(struct uml_pt_regs *regs,
+ 		if (n <= 0) {
++			smp_mb__before_atomic();
++			if (atomic_dec_and_test(&sigio_active))
++				atomic64_inc(&sigio_done);
+ 			if (n == -EINTR)
+ 				continue;
+ 			else
+@@ -249,6 +257,9 @@ static void _sigio_handler(struct uml_pt_regs *regs,
+ 				sigio_reg_handler(ev[i].events, irq_entry, t, regs,
  						  timetravel_handlers_only);
  		}
++		smp_mb__before_atomic();
++		if (atomic_dec_and_test(&sigio_active))
++			atomic64_inc(&sigio_done);
  	}
-+	smp_mb__before_atomic();
-+	if (atomic_dec_and_test(&sigio_active))
-+		atomic64_inc(&sigio_done);
  
  	if (!timetravel_handlers_only)
- 		free_irqs();
-@@ -277,9 +285,23 @@ static void retire_irq_entry(struct irq_entry *entry)
+@@ -277,9 +288,22 @@ static void retire_irq_entry(struct irq_entry *entry)
  {
  	enum um_irq_type i;
  
@@ -65,10 +72,9 @@ diff --git a/arch/um/kernel/irq.c b/arch/um/kernel/irq.c
  		WRITE_ONCE(entry->reg[i].events, 0);
 -	list_move(&entry->list, &unused_entries);
 +#ifdef CONFIG_UML_TIME_TRAVEL_SUPPORT
-+		if (entry->reg[i].pending_event) {
++		if (entry->reg[i].event.pending)
 +			time_travel_del_event(&entry->reg[i].event);
-+			entry->reg[i].pending_event = false;
-+		}
++		entry->reg[i].pending_event = false;
 +#endif
 +	}
 +	/*
@@ -82,7 +88,7 @@ diff --git a/arch/um/kernel/irq.c b/arch/um/kernel/irq.c
  }
  
  /*
-@@ -289,11 +312,20 @@ static void retire_irq_entry(struct irq_entry *entry)
+@@ -289,11 +315,20 @@ static void retire_irq_entry(struct irq_entry *entry)
   */
  static struct irq_entry *reuse_irq_entry(void)
  {

@@ -22,10 +22,11 @@ Origin: podos, GitHub #40 ask 3 / T-078.
 ---
  arch/um/include/shared/os.h             |  1 +
  arch/um/include/shared/skas/stub-data.h |  1 +
- arch/um/kernel/skas/stub_exe.c          | 44 ++++++++++++++++++++-----
+ arch/um/kernel/skas/stub.c              |  8 ++++----
+ arch/um/kernel/skas/stub_exe.c          | 30 ++++++++++++++++++++----------
  arch/um/os-Linux/skas/mem.c             |  2 +-
- arch/um/os-Linux/skas/process.c         | 22 +++++++++++--
- 5 files changed, 58 insertions(+), 12 deletions(-)
+ arch/um/os-Linux/skas/process.c         | 27 ++++++++++++++++++++++++---
+ 6 files changed, 50 insertions(+), 19 deletions(-)
 
 diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
 --- a/arch/um/include/shared/os.h
@@ -47,6 +48,25 @@ diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/sk
  
  	unsigned long stub_start;
  
+diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
+--- a/arch/um/kernel/skas/stub.c
++++ b/arch/um/kernel/skas/stub.c
+@@ -171,12 +171,12 @@ static __always_inline long run_batch(struct stub_data *d)
+ 
+ 	/* Try running queued syscalls. */
+ 	res = syscall_handler(d, fd_map);
+-	if (res >= 0)
+-		__atomic_store_n(&d->batch, 0, __ATOMIC_RELEASE);
+-
+ 	while (num_fds)
+ 		if (fd_map[--num_fds] >= 0)
+ 			stub_syscall2(__NR_close, fd_map[num_fds], 0);
++
++	if (res >= 0)
++		__atomic_store_n(&d->batch, 0, __ATOMIC_RELEASE);
+ 
+ 	return res;
+ }
 diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
 --- a/arch/um/kernel/skas/stub_exe.c
 +++ b/arch/um/kernel/skas/stub_exe.c
@@ -100,28 +120,7 @@ diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
  		int mem = init_data.hostdev ? STUB_HOSTDEV_PHYSMEM_FD : STUB_PHYSMEM_FD;
  		int sock = init_data.hostdev ? STUB_HOSTDEV_SOCK_FD : STUB_SOCK_FD;
  
-@@ -766,6 +773,20 @@ noinline static void real_init(void)
- 		res = stub_syscall3(__NR_close_range, mem + 1, ~0U, 0);
- 		if (res != 0)
- 			stub_syscall1(__NR_exit, 13);
-+	} else if (init_data.seccomp && init_data.hostdev) {
-+		/*
-+		 * uml_stubfd=0 with hostdev=: keep only the signalling socket
-+		 * at STUB_HOSTDEV_SOCK_FD (and FD 0 as a guard).
-+		 */
-+		res = stub_syscall2(__NR_dup2, 0, STUB_HOSTDEV_SOCK_FD);
-+		if (res != STUB_HOSTDEV_SOCK_FD)
-+			stub_syscall1(__NR_exit, 13);
-+		res = stub_syscall3(__NR_close_range, 1, STUB_HOSTDEV_SOCK_FD - 1, 0);
-+		if (res != 0)
-+			stub_syscall1(__NR_exit, 13);
-+		res = stub_syscall3(__NR_close_range, STUB_HOSTDEV_SOCK_FD + 1, ~0U, 0);
-+		if (res != 0)
-+			stub_syscall1(__NR_exit, 13);
- 	} else {
- 		/*
- 		 * In ptrace mode only the signalling FD: untrusted code runs in
-@@ -859,7 +880,8 @@ noinline static void real_init(void)
+@@ -859,7 +866,8 @@ noinline static void real_init(void)
  	 * SIGSTOP.
  	 */
  	if (init_data.seccomp) {
@@ -162,7 +161,7 @@ diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
  
  /*
   * CPU pairing (seccomp mode): UML CPU i runs on host CPU pair_cpu[2i] and the
-@@ -722,6 +723,22 @@ static void pair_stub(struct mm_id *mm_id)
+@@ -722,6 +723,24 @@ static void pair_stub(struct mm_id *mm_id)
  	pair_pin(mm_id->tid, pair_cpu[2 * cpu + 1]);
  }
  
@@ -173,6 +172,8 @@ diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
 +		uml_stubfd = 0;
 +	else if (!strcmp(line, "1"))
 +		uml_stubfd = 1;
++	else
++		os_refuse(1, "uml_stubfd", "invalid value '%s', expected 0 or 1", line);
 +	return 0;
 +}
 +
@@ -185,11 +186,13 @@ diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
  static int __init uml_spin_setup(char *line, int *add)
  {
  	char *end;
-@@ -880,7 +896,7 @@ int start_userspace(struct mm_id *mm_id)
+@@ -880,7 +896,9 @@ int start_userspace(struct mm_id *mm_id)
  			uml_spin = os_host_cpus() >= uml_ncpus ? 1000 : 0;
  		}
  		proc_data->futex = FUTEX_IN_CHILD;
 -		proc_data->seccomp_physmem = 1;
++		if (uml_hostdev && !uml_stubfd)
++			os_refuse(1, "uml_stubfd", "uml_stubfd=0 cannot be used with hostdev=");
 +		proc_data->seccomp_physmem = uml_stubfd;
  		proc_data->hostdev = uml_hostdev;
  		proc_data->spin = uml_spin;

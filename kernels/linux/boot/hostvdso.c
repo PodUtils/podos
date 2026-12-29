@@ -58,12 +58,13 @@ static int peek(uintptr_t p, uint64_t *v)
 }
 
 // The field of the stub data that the arch data of the guest vvar names.
-// Read [vvar] bounds from /proc/self/maps so a nearby stack page under ASLR
-// is never scanned, and require the pointer to lie above the guest vDSO
+// Read [vvar] and [vdso] bounds from /proc/self/maps so a nearby stack page
+// under ASLR is never scanned, and require the pointer to lie above [vdso]
 // (in the stub data page, above TASK_SIZE).
 static uintptr_t host_field(void)
 {
-	uintptr_t vdso = getauxval(AT_SYSINFO_EHDR), lo = 0, hi = 0, p;
+	uintptr_t vdso = getauxval(AT_SYSINFO_EHDR), vdso_end = vdso + 4 * 4096;
+	uintptr_t lo = 0, hi = 0, p;
 	char line[256];
 	FILE *f;
 	uint64_t v, fval;
@@ -74,29 +75,34 @@ static uintptr_t host_field(void)
 	if (f) {
 		while (fgets(line, sizeof(line), f)) {
 			unsigned long a, b;
+			size_t len = strlen(line);
 
-			if (!strstr(line, "[vvar]"))
-				continue;
-			if (sscanf(line, "%lx-%lx", &a, &b) == 2 && b <= vdso) {
+			while (len && (line[len - 1] == '\n' || line[len - 1] == '\r'))
+				line[--len] = '\0';
+			if (len >= 7 && !strcmp(line + len - 7, " [vvar]") &&
+			    sscanf(line, "%lx-%lx", &a, &b) == 2 && b <= vdso) {
 				lo = a;
 				hi = b;
-				break;
+			} else if (len >= 7 && !strcmp(line + len - 7, " [vdso]") &&
+				   sscanf(line, "%lx-%lx", &a, &b) == 2 && a == vdso) {
+				vdso_end = b;
 			}
 		}
 		fclose(f);
-	}
-	if (!lo || lo >= hi) {
-		// Fallback if /proc is not mounted: the 4 vvar pages below vDSO.
+	} else {
+		// Fallback only when /proc is not mounted: the 4 vvar pages below vDSO.
 		lo = vdso - 4 * 4096;
 		hi = vdso;
 	}
+	if (!lo || lo >= hi)
+		return 0;
 	for (p = lo; p < hi; p += 8) {
 		if (!peek(p, &v)) {
 			p |= 4095;	// the page is not readable: the next page
 			p -= 7;
 			continue;
 		}
-		if (v > vdso && v < 0x800000000000ULL && !(v & 7) && peek(v, &fval))
+		if (v >= vdso_end && v < 0x800000000000ULL && !(v & 7) && peek(v, &fval))
 			return v;
 	}
 	return 0;

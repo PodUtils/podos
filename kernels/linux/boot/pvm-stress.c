@@ -27,7 +27,7 @@ static double now(void)
 	return t.tv_sec + t.tv_nsec / 1e9;
 }
 
-static volatile int stop;
+static int stop;
 
 // The vCPU goes from user mode to supervisor mode and back in the switcher, which
 // writes the PVCS each time and never comes to the host for it.
@@ -43,13 +43,13 @@ static void *spin(void *arg)
 	unsigned long starts = 0;
 
 	pin(1);
-	while (!stop) {
+	while (!__atomic_load_n(&stop, __ATOMIC_ACQUIRE)) {
 		int end = vm_user(v, 0x33, G_USER + 0x100);
 
-		while (end == END_SIGNAL && !stop)
+		while (end == END_SIGNAL && !__atomic_load_n(&stop, __ATOMIC_ACQUIRE))
 			end = vm_run(v);
 		// The PVCS was gone: tell the vCPU again where it is.
-		if (end != END_SIGNAL && !stop)
+		if (end != END_SIGNAL && !__atomic_load_n(&stop, __ATOMIC_ACQUIRE))
 			spin_setup(v);
 		starts++;
 	}
@@ -69,7 +69,7 @@ static int slots(void)
 
 	if (vm_open(&v))
 		return 1;
-	stop = 0;
+	__atomic_store_n(&stop, 0, __ATOMIC_RELEASE);
 	alarm_on(5000);
 	spin_setup(&v);
 	pthread_create(&t, NULL, spin, &v);
@@ -87,7 +87,7 @@ static int slots(void)
 		if (n % 4 == 3)
 			madvise(v.mem + G_PVCS, 4096, MADV_DONTNEED);
 	}
-	stop = 1;
+	__atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
 	pthread_join(t, &starts);
 	alarm_on(0);
 	pthread_sigmask(SIG_UNBLOCK, &alarm, NULL);
@@ -310,11 +310,11 @@ static int range(void)
 	vm_setup(&v);
 	if (vm_msr(&v, PVM_RANGE, &def))
 		bad = 1;
-	vm_call(&v, HC_WRMSR, PVM_RANGE, 0, 0, &r);
-	if (r != 0 || vm_msr(&v, PVM_RANGE, &cur) || cur != def)
+	if (vm_call(&v, HC_WRMSR, PVM_RANGE, 0, 0, &r) != P_CALL || r != 0 ||
+	    vm_msr(&v, PVM_RANGE, &cur) || cur != def)
 		bad = 1;
-	vm_call(&v, HC_WRMSR, PVM_RANGE, def, 0, &r);
-	if (r != 0 || vm_msr(&v, PVM_RANGE, &cur) || cur != def)
+	if (vm_call(&v, HC_WRMSR, PVM_RANGE, def, 0, &r) != P_CALL || r != 0 ||
+	    vm_msr(&v, PVM_RANGE, &cur) || cur != def)
 		bad = 1;
 	if (!bad) {
 		uint64_t s4 = def & 0x1ff, e4 = (def >> 16) & 0x1ff;
@@ -330,8 +330,8 @@ static int range(void)
 			narrow[n++] = (def & ~(0x1ffULL << 48)) | ((e5 - 1) << 48);
 		for (int i = 0; i < n; i++) {
 			r = 0;
-			vm_call(&v, HC_WRMSR, PVM_RANGE, narrow[i], 0, &r);
-			if (r == 0 || vm_msr(&v, PVM_RANGE, &cur) || cur != def) {
+			if (vm_call(&v, HC_WRMSR, PVM_RANGE, narrow[i], 0, &r) != P_CALL ||
+			    r == 0 || vm_msr(&v, PVM_RANGE, &cur) || cur != def) {
 				printf("podos-pvm: stress range: narrow %#llx gave %lld, cur %#llx\n",
 				       (unsigned long long)narrow[i], (long long)r, (unsigned long long)cur);
 				bad = 1;
@@ -392,24 +392,24 @@ static int pcid(void)
 	}
 	mode = (uint64_t)v.la57 << 1;
 	// 0055: flush PCID 1 after evicting its shadow root via other PCIDs.
-	vm_call(&v, HC_LOAD_PGTBL, mode | 1, G_TOP | 1, 0, NULL);
+	bad |= vm_call(&v, HC_LOAD_PGTBL, mode | 1, G_TOP | 1, 0, NULL) != P_CALL;
 	bad |= user_read64(&v, G_DATA, &got) || got != val_a;
 	for (uint64_t p = 2; p <= 7; p++)
-		vm_call(&v, HC_LOAD_PGTBL, mode | 1, G_TOP2 | p, 0, NULL);
+		bad |= vm_call(&v, HC_LOAD_PGTBL, mode | 1, G_TOP2 | p, 0, NULL) != P_CALL;
 	pt[G_DATA >> 12] = G_ALT | 7;
-	vm_call(&v, HC_LOAD_PGTBL, mode | 1, G_TOP | 1, 0, NULL);
+	bad |= vm_call(&v, HC_LOAD_PGTBL, mode | 1, G_TOP | 1, 0, NULL) != P_CALL;
 	bad |= user_read64(&v, G_DATA, &got) || got != val_b;
 	if (bad)
 		printf("podos-pvm: stress pcid: 0055 flush missed (got %#llx)\n", (unsigned long long)got);
 	// 0056: populate PCIDs 1..6 (> prev_roots), remap, invlpg, return NOFLUSH to PCID 1.
 	pt[G_DATA >> 12] = G_DATA | 7;
 	for (uint64_t p = 1; p <= 6; p++) {
-		vm_call(&v, HC_LOAD_PGTBL, mode | 1, (p & 1 ? G_TOP : G_TOP2) | p, 0, NULL);
+		bad |= vm_call(&v, HC_LOAD_PGTBL, mode | 1, (p & 1 ? G_TOP : G_TOP2) | p, 0, NULL) != P_CALL;
 		bad |= user_read64(&v, G_DATA, &got) || got != val_a;
 	}
 	pt[G_DATA >> 12] = G_ALT | 7;
-	vm_call(&v, HC_TLB_INVLPG, G_DATA, 0, 0, NULL);
-	vm_call(&v, HC_LOAD_PGTBL, mode, G_TOP | 1, 0, NULL);
+	bad |= vm_call(&v, HC_TLB_INVLPG, G_DATA, 0, 0, NULL) != P_CALL;
+	bad |= vm_call(&v, HC_LOAD_PGTBL, mode, G_TOP | 1, 0, NULL) != P_CALL;
 	bad |= user_read64(&v, G_DATA, &got) || got != val_b;
 	if (bad)
 		printf("podos-pvm: stress pcid: 0056 invlpg missed evicted PCID (got %#llx)\n",
@@ -425,25 +425,44 @@ static int nmi(void)
 				     .config = PERF_COUNT_HW_CPU_CYCLES, .sample_period = 20000};
 	struct vm v;
 	pthread_t t;
+	sigset_t alarm;
 	void *starts = NULL;
+	double end;
 	int pfd;
 
-	if (vm_open(&v))
-		return 1;
-	stop = 0;
-	spin_setup(&v);
 	pfd = (int)syscall(SYS_perf_event_open, &pe, -1, 1, -1, 0);
+	if (pfd < 0) {
+		printf("podos-pvm: stress nmi: skipped (no PMU: %s)\n", strerror(errno));
+		return 0;
+	}
+	if (vm_open(&v)) {
+		close(pfd);
+		return 1;
+	}
+	__atomic_store_n(&stop, 0, __ATOMIC_RELEASE);
+	spin_setup(&v);
+	// Direct SIGALRM to the vCPU worker thread so the deadline loop is not interrupted.
+	sigemptyset(&alarm);
+	sigaddset(&alarm, SIGALRM);
+	pthread_sigmask(SIG_BLOCK, &alarm, NULL);
 	alarm_on(2000);
-	pthread_create(&t, NULL, spin, &v);
-	usleep(pfd >= 0 ? 2000000 : 500000);
-	stop = 1;
+	if (pthread_create(&t, NULL, spin, &v)) {
+		alarm_on(0);
+		pthread_sigmask(SIG_UNBLOCK, &alarm, NULL);
+		close(pfd);
+		vm_close(&v);
+		return 1;
+	}
+	for (end = now() + 2.0; now() < end;)
+		usleep(20000);
+	__atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
 	pthread_join(t, &starts);
 	alarm_on(0);
-	if (pfd >= 0)
-		close(pfd);
+	pthread_sigmask(SIG_UNBLOCK, &alarm, NULL);
+	close(pfd);
 	vm_close(&v);
-	printf("podos-pvm: stress nmi: %s, %lu starts of the vCPU\n",
-	       pfd >= 0 ? "PMU NMI active" : "no PMU", (unsigned long)starts);
+	printf("podos-pvm: stress nmi: PMU NMI active, %lu starts of the vCPU\n",
+	       (unsigned long)starts);
 	return starts == NULL;
 }
 

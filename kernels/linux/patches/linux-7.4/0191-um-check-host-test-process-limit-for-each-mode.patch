@@ -59,7 +59,7 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
  	return UML_EXIT_SHORT;
  }
  
-@@ -661,18 +672,38 @@ static void __init __attribute__((noreturn)) check_host(void)
+@@ -661,18 +672,35 @@ static void __init __attribute__((noreturn)) check_host(void)
  	static const struct {
  		const char *name;
  		int mode;
@@ -89,9 +89,6 @@ diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
 +			if (max_tasks < FEW_PTRACE)
 +				printf("need %s refused: fork() after %d processes: %s\n",
 +				       needs[i].name, max_tasks, strerror(task_err));
-+			else if (max_tasks < FEW_INPROC)
-+				printf("need %s ok (%d of %d processes: %s)\n",
-+				       needs[i].name, max_tasks, FEW_INPROC, strerror(task_err));
 +			else
 +				printf("need %s ok\n", needs[i].name);
 +			fflush(stdout);
