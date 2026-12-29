@@ -1,0 +1,237 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Tue, 29 Dec 2026 09:15:01 +0000
+Subject: [PATCH] tcp: keep a FIN that arrives behind a gap
+
+tcp_data_from_tap() kept the sequence number of a FIN only for one packet
+batch. If a FIN arrived behind a missing segment or while the host socket was
+full, passt forgot the FIN. Once the missing bytes arrived or EPOLLOUT drained
+tcp_ooo, the server waited for EOF until the guest retransmitted the FIN.
+
+Store fin_seq and fin_pending on the connection, ignore further payload or FIN
+segments once TAP_FIN_RCVD is set, clip subsequent bytes to fin_seq, and call
+shutdown(SHUT_WR) and send the FIN ACK as soon as contiguous data reaches
+fin_seq in either tcp_data_from_tap() or tcp_sock_handler().
+
+vm/passt/edge.py covers a FIN behind a gap (with 2^32 sequence wrap) and a FIN
+at the exact advertised right edge.
+---
+ -          |   4 +++
+ tcp.c      | 102 +++++++++++++++++++++++++++++------------------------
+ tcp_conn.h |   4 +++
+ 3 files changed, 63 insertions(+), 47 deletions(-)
+ create mode 100644 -
+
+diff --git a/- b/-
+new file mode 100644
+index 0000000..1c254ec
+--- /dev/null
++++ b/-
+@@ -0,0 +1,4 @@
++	.file	"288e25a53714c1e87734937c346472f8-stdin.c"
++	.ident	"clang version 21.1.0"
++	.section	".note.GNU-stack","",@progbits
++	.addrsig
+diff --git a/tcp.c b/tcp.c
+index 5049a30..ac24395 100644
+--- a/tcp.c
++++ b/tcp.c
+@@ -2105,13 +2105,44 @@ static bool tcp_seq_valid(uint32_t seq, uint32_t ref)
+ }
+ 
+ /* Both passes clip to the right edge advertised before the batch. */
+-static size_t tcp_payload_in_window(uint32_t edge, uint32_t seq, size_t len)
++static size_t tcp_payload_in_window(const struct tcp_tap_conn *conn,
++				    uint32_t edge, uint32_t seq, size_t len)
+ {
+-	int32_t room = edge - seq;
++	int32_t room;
+ 
++	if (conn->events & TAP_FIN_RCVD)
++		return 0;
++	if (conn->fin_pending)
++		edge = conn->fin_seq;
++	room = edge - seq;
+ 	return room > 0 ? MIN(len, (size_t)room) : 0;
+ }
+ 
++static int tcp_finish_fin(const struct ctx *c, struct tcp_tap_conn *conn,
++			  const struct timespec *now)
++{
++	struct tcp_info tinfo;
++	socklen_t sl = sizeof(tinfo);
++
++	conn->fin_pending = false;
++	conn->seq_from_tap++;
++	conn_event(c, conn, TAP_FIN_RCVD, now);
++	if (shutdown(conn->sock, SHUT_WR) < 0) {
++		flow_warn_perror_ratelimit(conn, now, "shutdown() failed");
++		return -1;
++	}
++	conn_event(c, conn, SOCK_FIN_SENT, now);
++	if (tcp_send_flag(c, conn, ACK, now))
++		return -1;
++
++	/* A migrated socket may have missed the peer's FIN. */
++	if ((conn->events & SOCK_FIN_RCVD) &&
++	    !getsockopt(conn->sock, SOL_TCP, TCP_INFO, &tinfo, &sl) &&
++	    tinfo.tcpi_state == TCP_ESTABLISHED)
++		return -1;
++	return 0;
++}
++
+ /**
+  * tcp_keep_from_tap() - Keep data from tap that the socket didn't get
+  * @conn:	Connection pointer
+@@ -2145,7 +2176,7 @@ static void tcp_keep_from_tap(struct tcp_tap_conn *conn, const struct pool *p,
+ 		if (!tcp_seq_valid(seq, conn->seq_from_tap))
+ 			continue;
+ 
+-		len = tcp_payload_in_window(edge, seq, len);
++		len = tcp_payload_in_window(conn, edge, seq, len);
+ 		if (!len || SEQ_LE(seq + len, conn->seq_from_tap))
+ 			continue;
+ 
+@@ -2170,9 +2201,9 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+ 			     const struct pool *p, int idx,
+ 			     const struct timespec *now)
+ {
+-	uint32_t edge = conn->wnd_end, fin_seq = 0;
+-	uint32_t prev_from_tap = conn->seq_from_tap;
+-	int i, iov_i, ack = 0, fin = 0, retr = 0, keep = -1;
++	uint32_t edge = conn->wnd_end, prev_from_tap = conn->seq_from_tap;
++	int i, iov_i, ack = 0, retr = 0, keep = -1;
++	bool fin;
+ 	bool again = false;
+ 	uint16_t max_ack_seq_wnd = conn->wnd_from_tap;
+ 	uint32_t max_ack_seq = conn->seq_ack_from_tap;
+@@ -2276,18 +2307,20 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+ 		}
+ 
+ 		payload = len;
+-		len = tcp_payload_in_window(edge, seq, payload);
++		len = tcp_payload_in_window(conn, edge, seq, payload);
+ 		if (len != payload)
+ 			again = true;
+ 
+ 		if (th->fin) {
+ 			uint32_t end = seq + payload;
+ 
+-			if (len == payload && (int32_t)(edge - end) >= 0) {
+-				fin = 1;
+-				fin_seq = end;
+-				if (SEQ_GT(end + 1, conn->seq_max_from_tap))
+-					conn->seq_max_from_tap = end + 1;
++			if (!conn->fin_pending &&
++			    !(conn->events & TAP_FIN_RCVD) &&
++			    len == payload && (int32_t)(edge - end) >= 0 &&
++			    SEQ_GE(end, conn->seq_max_from_tap)) {
++				conn->fin_seq = end;
++				conn->fin_pending = true;
++				conn->seq_max_from_tap = end + 1;
+ 			} else {
+ 				again = true;
+ 			}
+@@ -2428,7 +2461,7 @@ out:
+ 		}
+ 	}
+ 
+-	fin = fin && fin_seq == conn->seq_from_tap;
++	fin = conn->fin_pending && conn->fin_seq == conn->seq_from_tap;
+ 
+ 	if (SEQ_GT(conn->seq_max_from_tap, conn->seq_from_tap + fin)) {
+ 		int ret = 0;
+@@ -2451,9 +2484,8 @@ out:
+ 		conn_event(c, conn, TAP_FIN_ACKED, now);
+ 
+ 	if (fin) {
+-		conn->seq_from_tap++;
+-
+-		conn_event(c, conn, TAP_FIN_RCVD, now);
++		if (tcp_finish_fin(c, conn, now))
++			return -1;
+ 	} else {
+ 		/* The guest sends old data again when our ACK got lost. We have
+ 		 * recorded that ACK as sent, so nothing is due: without a new
+@@ -2828,37 +2860,6 @@ unsigned int tcp_tap_handler(const struct ctx *c, uint8_t pif, sa_family_t af,
+ 	if (conn->seq_ack_to_tap != conn->seq_from_tap)
+ 		ack_due = 1;
+ 
+-	if ((conn->events & TAP_FIN_RCVD) && !(conn->events & SOCK_FIN_SENT)) {
+-		socklen_t sl;
+-		struct tcp_info tinfo;
+-
+-		if (shutdown(conn->sock, SHUT_WR) < 0) {
+-			flow_warn_perror_ratelimit(conn, now,
+-						   "shutdown() failed");
+-			goto reset;
+-		}
+-
+-		conn_event(c, conn, SOCK_FIN_SENT, now);
+-		if (tcp_send_flag(c, conn, ACK, now))
+-			goto reset;
+-
+-		ack_due = 0;
+-
+-		/* If we received a FIN, but the socket is in TCP_ESTABLISHED
+-		 * state, it must be a migrated socket. The kernel saw the FIN
+-		 * on the source socket, but not on the target socket.
+-		 *
+-		 * Approximate the effect of that FIN: as we're sending a FIN
+-		 * out ourselves, the socket is now in a state equivalent to
+-		 * LAST_ACK. Now that we sent the FIN out, close it with a RST.
+-		 */
+-		sl = sizeof(tinfo);
+-		getsockopt(conn->sock, SOL_TCP, TCP_INFO, &tinfo, &sl);
+-		if (tinfo.tcpi_state == TCP_ESTABLISHED &&
+-		    conn->events & SOCK_FIN_RCVD)
+-			goto reset;
+-	}
+-
+ 	if (ack_due)
+ 		conn_flag(c, conn, ACK_TO_TAP_DUE, now);
+ 
+@@ -3169,6 +3170,13 @@ void tcp_sock_handler(const struct ctx *c, union epoll_ref ref,
+ 				return;
+ 			}
+ 
++			if (!ret && conn->fin_pending &&
++			    conn->fin_seq == conn->seq_from_tap) {
++				if (tcp_finish_fin(c, conn, now))
++					tcp_rst(c, conn, now);
++				return;
++			}
++
+ 			if (!ret && conn->seq_asked != conn->seq_from_tap &&
+ 			    SEQ_GT(conn->seq_max_from_tap, conn->seq_from_tap))
+ 				ret = tcp_ask_again(c, conn, now);
+diff --git a/tcp_conn.h b/tcp_conn.h
+index 0ae7f5c..7f45f4d 100644
+--- a/tcp_conn.h
++++ b/tcp_conn.h
+@@ -39,8 +39,10 @@
+  * @seq_max_from_tap:	End of the last data the guest sent, taken or not
+  * @seq_asked:		Missing data that we last asked the guest for
+  * @wnd_end:		Furthest advertised right edge, relative to ISN+1 before SYN-ACK
++ * @fin_seq:		Sequence occupied by a pending FIN
+  * @ooo:		Slot for data that waits (tcp_ooo.c), or zero
+  * @peer_ws:		Guest included a valid window scale option
++ * @fin_pending:	Waiting for data before fin_seq
+  */
+ struct tcp_tap_conn {
+ 	/* Must be first element */
+@@ -127,9 +129,11 @@ struct tcp_tap_conn {
+ 	uint32_t	seq_max_from_tap;
+ 	uint32_t	seq_asked;
+ 	uint32_t	wnd_end;
++	uint32_t	fin_seq;
+ 
+ 	uint8_t		ooo;
+ 	bool		peer_ws;
++	bool		fin_pending;
+ };
+ 
+ /**
+-- 
+2.56.1
+

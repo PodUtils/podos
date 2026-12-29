@@ -11,7 +11,9 @@ or while the socket of the host is full (patch 0015).
   both     the missing data and what passt has kept come again in one segment, on 16
            connections: passt forgets what it kept, and the 17th finds room. Else the old
            data went to the server 4 GiB later, when the numbers came round
-  full     a guest that sends more than the window: all of it reaches the server
+  full     a guest that fills the window while the server reads nothing: bytes up to the
+           edge reach the server, bytes past it are dropped, and the stream continues once
+           the server reads
   random   16 connections, for each one segments in a random order, some lost at first,
            some two times, some that overlap, and with numbers that go over 2^32. The
            server compares each byte
@@ -79,8 +81,32 @@ def right(u, n):
     return got == DATA[:n]
 
 
+def open_window(u, want):
+    """Fill the send buffer and drain it until passt advertises at least want bytes."""
+    at = u.acked
+    deadline = time.time() + 10
+    while u.window < want and time.time() < deadline and at + MSS <= len(DATA):
+        while u.window >= MSS and at + MSS <= len(DATA):
+            while at + MSS <= u.limit and at + MSS <= len(DATA):
+                send(u, at, at + MSS)
+                at += MSS
+            u.hear(0.15)
+            if u.quiet:
+                break
+        if not right(u, at) or not until(u, at, 3):
+            check.need(False, f"gap: open_window: ACK {u.acked} != {at}")
+        end = time.time() + 1.0
+        while u.window < want and time.time() < end:
+            u.hear(0.1)
+            if u.quiet and u.window >= MSS:
+                break
+    check.need(u.window >= want, f"gap: open_window: window {u.window} < {want}") if u.window < want else None
+    return at
+
+
 def lost(g):
-    u, at = slow.Upload(g, 4700, MSS), 0
+    u = slow.Upload(g, 4700, MSS)
+    at = open_window(u, 22 * MSS)
     for k in range(2):
         send(u, at, at + MSS)
         until(u, at + MSS)
@@ -95,9 +121,10 @@ def lost(g):
 
 def late(g):
     u = slow.Upload(g, 4701, MSS)
+    at = open_window(u, 20 * MSS)
     for n in reversed(range(20)):
-        send(u, n * MSS, (n + 1) * MSS)
-    check.need(until(u, 20 * MSS) and right(u, 20 * MSS), "gap: late: 20 segments in the opposite order: each byte is right")
+        send(u, at + n * MSS, at + (n + 1) * MSS)
+    check.need(until(u, at + 20 * MSS) and right(u, at + 20 * MSS), "gap: late: 20 segments in the opposite order: each byte is right")
 
 
 def both(g):
@@ -113,16 +140,28 @@ def both(g):
 
 def full(g):
     u = slow.Upload(g, 4702, MSS)
-    n = 0
-    while u.acked == n * MSS and n < len(DATA) // MSS:  # until the socket takes no more
-        for _ in range(8):
-            send(u, n * MSS, (n + 1) * MSS)
-            n += 1
-        acks(u, 0.3)
-    took = u.acked
-    ok = right(u, n * MSS)
-    check.need(took < n * MSS and ok and until(u, n * MSS), f"gap: full: the socket took {took} of {n * MSS} bytes, and the server "
-               "got all of them later, each byte right, and nothing was sent again")
+    at = 0
+    while u.window >= MSS and at + MSS <= len(DATA):
+        while at + MSS <= u.limit:
+            send(u, at, at + MSS)
+            at += MSS
+        u.hear(0.2)
+        if u.quiet:
+            break
+    acks(u, 0.2)
+    # Send one segment past the advertised edge: passt must drop it.
+    over = u.limit + 4096
+    send(u, over, over + 1024)
+    acks(u, 0.15)
+    check.need(u.window < MSS and right(u, at) and until(u, at),
+               f"gap: full: filled to window {u.window}, took {u.acked} of {at} bytes, and dropped bytes past the edge")
+    # Once the server has read, the window opens and the next segment arrives cleanly.
+    end = time.time() + 1.5
+    while u.window < MSS and time.time() < end:
+        u.hear(0.2)
+    send(u, at, at + MSS)
+    check.need(until(u, at + MSS) and right(u, at + MSS),
+               "gap: full: stream resumes after the window opens, each byte right")
 
 
 def mixed(g, sport, r, mss):
@@ -188,17 +227,20 @@ def cases(g, seed):
         if not ok:
             check.need(False, f"gap: random: connection {k} of seed {seed}: a byte of {total} is wrong or missing")
     check.need(True, f"gap: random: 16 connections, {sent} bytes, {again} segments sent again: each byte is right")
-    us = [slow.Upload(g, 4730 + k, MSS) for k in range(20)]
-    for u in us:
+    us = []
+    for k in range(20):
+        u = slow.Upload(g, 4730 + k, MSS)
+        us.append((u, open_window(u, 6 * MSS)))
+    for u, base in us:
         for n in range(1, 6):
-            send(u, n * MSS, (n + 1) * MSS)
-    for u in us:
+            send(u, base + n * MSS, base + (n + 1) * MSS)
+    for u, base in us:
         end = time.time() + 5
-        while u.acked < 6 * MSS and time.time() < end:
-            n = u.acked // MSS
-            send(u, n * MSS, (n + 1) * MSS)
-            until(u, 6 * MSS, 0.3)
-    check.need(all(right(u, 6 * MSS) for u in us), "gap: many: 20 connections with a gap at the same time: each byte is right")
+        while u.acked < base + 6 * MSS and time.time() < end:
+            n = (u.acked - base) // MSS
+            send(u, base + n * MSS, base + (n + 1) * MSS)
+            until(u, base + 6 * MSS, 0.3)
+    check.need(all(right(u, base + 6 * MSS) for u, base in us), "gap: many: 20 connections with a gap at the same time: each byte is right")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Tue, 29 Dec 2026 09:15:02 +0000
+Subject: [PATCH] tcp: count touched pages in out-of-order slots
+
+tcp_ooo_drop() released a slot with MADV_DONTNEED only when written payload
+bytes exceeded 256 KiB. Sparse small writes across distinct 4 KiB pages and
+successive slot owners could fault every page in all 16 slots (64 MiB) without
+crossing that byte threshold.
+
+Track distinct touched 4 KiB pages per slot in a bitmap and run MADV_DONTNEED
+when the count exceeds 256 KiB of pages. Release all touched slots on
+tcp_ooo_drop_all(). Common small reorders stay below 64 pages and avoid extra
+syscalls and page faults.
+
+vm/passt/edge.py covers sparse writes across 16 concurrent slots and 80
+successive slot owners.
+---
+ tcp_ooo.c | 41 +++++++++++++++++++++++++++++++++++------
+ 1 file changed, 35 insertions(+), 6 deletions(-)
+
+diff --git a/tcp_ooo.c b/tcp_ooo.c
+index ae88ea4..bab4ff4 100644
+--- a/tcp_ooo.c
++++ b/tcp_ooo.c
+@@ -19,6 +19,7 @@
+ #include <errno.h>
+ #include <stdbool.h>
+ #include <stdint.h>
++#include <string.h>
+ #include <time.h>
+ #include <sys/mman.h>
+ #include <sys/socket.h>
+@@ -36,6 +37,8 @@
+ #define TCP_OOO_SIZE		(4U << 20)	/* a power of two */
+ #define TCP_OOO_RANGES		32
+ #define TCP_OOO_KEEP		(256U << 10)	/* bytes of memory, for a slot */
++#define TCP_OOO_PAGES		(TCP_OOO_SIZE / PAGE_SIZE)
++#define TCP_OOO_KEEP_PAGES	(TCP_OOO_KEEP / PAGE_SIZE)
+ 
+ static_assert(TCP_OOO_SIZE < MAX_WINDOW && !(TCP_OOO_SIZE & (TCP_OOO_SIZE - 1)),
+ 	      "Bad size of a slot for out-of-order data");
+@@ -49,14 +52,16 @@ static_assert(TCP_OOO_SIZE < MAX_WINDOW && !(TCP_OOO_SIZE & (TCP_OOO_SIZE - 1)),
+  * @conn:	Connection that has this slot, or NULL
+  * @since:	Time of the last write, seconds
+  * @n:		Number of ranges
+- * @touched:	Bytes written since we gave the memory back
++ * @n_pages:	Distinct pages written since we gave the memory back
++ * @pages:	Bitmap of touched pages in this slot
+  * @r:		Ranges of sequence numbers, in order, with gaps between them
+  */
+ static struct tcp_ooo {
+ 	struct tcp_tap_conn *conn;
+ 	time_t since;
+ 	unsigned n;
+-	uint32_t touched;
++	unsigned n_pages;
++	uint64_t pages[DIV_ROUND_UP(TCP_OOO_PAGES, 64)];
+ 	struct {
+ 		uint32_t from, to;
+ 	} r[TCP_OOO_RANGES];
+@@ -80,10 +85,11 @@ void tcp_ooo_drop(struct tcp_tap_conn *conn)
+ 		return;
+ 
+ 	o = &tcp_ooo[conn->ooo - 1];
+-	if (o->touched > TCP_OOO_KEEP) {
++	if (o->n_pages > TCP_OOO_KEEP_PAGES) {
+ 		madvise(tcp_ooo_buf[conn->ooo - 1], TCP_OOO_SIZE,
+ 			MADV_DONTNEED);
+-		o->touched = 0;
++		memset(o->pages, 0, sizeof(o->pages));
++		o->n_pages = 0;
+ 	}
+ 	o->n = 0;
+ 	o->conn = NULL;
+@@ -99,9 +105,15 @@ void tcp_ooo_drop_all(void)
+ {
+ 	unsigned i;
+ 
+-	for (i = 0; i < TCP_OOO_SLOTS; i++)
++	for (i = 0; i < TCP_OOO_SLOTS; i++) {
+ 		if (tcp_ooo[i].conn)
+ 			tcp_ooo_drop(tcp_ooo[i].conn);
++		if (tcp_ooo[i].n_pages) {
++			madvise(tcp_ooo_buf[i], TCP_OOO_SIZE, MADV_DONTNEED);
++			memset(tcp_ooo[i].pages, 0, sizeof(tcp_ooo[i].pages));
++			tcp_ooo[i].n_pages = 0;
++		}
++	}
+ }
+ 
+ /**
+@@ -142,6 +154,21 @@ void tcp_ooo_trim(struct tcp_tap_conn *conn)
+  * are in use. But one that got nothing for more than a second belongs to a
+  * connection that stands still: take it.
+  */
++static void tcp_ooo_mark_pages(struct tcp_ooo *o, uint32_t off, uint32_t len)
++{
++	unsigned p = off / PAGE_SIZE;
++	unsigned end = (off + len - 1) / PAGE_SIZE;
++
++	for (; p <= end; p++) {
++		uint64_t bit = 1ULL << (p & 63);
++
++		if (!(o->pages[p >> 6] & bit)) {
++			o->pages[p >> 6] |= bit;
++			o->n_pages++;
++		}
++	}
++}
++
+ void tcp_ooo_add(struct tcp_tap_conn *conn, uint32_t seq,
+ 		 const struct iov_tail *data, size_t len,
+ 		 const struct timespec *now)
+@@ -199,7 +226,9 @@ void tcp_ooo_add(struct tcp_tap_conn *conn, uint32_t seq,
+ 	 */
+ 	off = seq % TCP_OOO_SIZE;
+ 	first = MIN(len, TCP_OOO_SIZE - off);
+-	o->touched = MIN(o->touched + len, TCP_OOO_SIZE);
++	tcp_ooo_mark_pages(o, off, first);
++	if (len > first)
++		tcp_ooo_mark_pages(o, 0, len - first);
+ 	if (iov_to_buf(data->iov, data->cnt, data->off + skip, buf + off,
+ 		       first) != first ||
+ 	    (len > first &&
