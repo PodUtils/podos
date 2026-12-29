@@ -17,9 +17,9 @@ Fix remaining hostfs identity, revalidation, and concurrent O_APPEND defects
 - In hostfs_refresh(), skip page invalidation when a stat answer is already
   obsolete.
 - For O_APPEND writes, lazily open a host O_APPEND write-only descriptor
-  (hi->append_fd), propagate non-ENOSYS errors, write via writev() on a host
-  thread, flush dirty mapped pages first, and record this FD's own post-write
-  position via lseek64(SEEK_CUR) without double-counting ki_pos.
+  (hi->append_fd), propagate all errors (never falling back to pwritev), write
+  via writev() on a host thread, flush dirty mapped pages first, and record
+  this FD's own post-write position via lseek64(SEEK_CUR).
 
 Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
 ---
@@ -430,7 +430,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  }
  
  /* The file has these bytes, and is as long as that at least. What the host has said about it before this is old: hostfs_refresh(). */
-@@ -826,6 +839,91 @@
+@@ -826,6 +839,87 @@
   * The bytes of a write() go to the host before it returns, and only these bytes: the host may use the file too. The pages in the cache get them on
   * the way. They stay locked until the host has them.
   */
@@ -460,16 +460,12 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
 +	struct address_space *mapping = iocb->ki_filp->f_mapping;
 +	struct inode *inode = mapping->host;
 +	int afd = hostfs_get_append_fd(inode);
-+	int use_append = afd >= 0;
 +	ssize_t written = 0, err = 0;
 +	size_t cap = min_t(size_t, iov_iter_count(from), HOSTFS_PIECES * PAGE_SIZE);
 +	char *buf;
 +
-+	if (afd < 0) {
-+		if (afd != -ENOSYS)
-+			return afd;
-+		afd = HOSTFS_I(inode)->fd;
-+	}
++	if (afd < 0)
++		return afd;
 +	if (mapping->nrpages) {
 +		err = filemap_write_and_wait(mapping);
 +		if (err)
@@ -480,7 +476,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
 +		return -ENOMEM;
 +	while (iov_iter_count(from) && !err) {
 +		size_t want = min_t(size_t, iov_iter_count(from), cap), copied;
-+		struct hostfs_run r = { .fd = afd, .append = use_append, .pos = iocb->ki_pos, .end_size = -1 };
++		struct hostfs_run r = { .fd = afd, .append = 1, .pos = iocb->ki_pos, .end_size = -1 };
 +		struct kvec v;
 +
 +		if (fatal_signal_pending(current)) {
@@ -522,7 +518,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  static ssize_t hostfs_perform_write(struct kiocb *iocb, struct iov_iter *from)
  {
  	struct address_space *mapping = iocb->ki_filp->f_mapping;
-@@ -835,6 +933,9 @@
+@@ -835,6 +929,9 @@
  	ssize_t written = 0, err = 0;
  	struct hostfs_run r;
  
@@ -532,7 +528,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  	hostfs_run_init(&r, DIV_ROUND_UP(offset_in_page(iocb->ki_pos) + min_t(size_t, iov_iter_count(from), HOSTFS_PIECES * PAGE_SIZE), PAGE_SIZE),
  			GFP_KERNEL);
  	r.fd = HOSTFS_I(inode)->fd;
-@@ -998,12 +1099,15 @@
+@@ -998,12 +1095,15 @@
   */
  static void hostfs_refresh(struct inode *inode, int root, char *name)
  {
@@ -548,7 +544,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  	/*
  	 * Another length: the page at the old end has zeros behind it, and the host has bytes there now. Or the pages behind the new end would come back
  	 * when the file grows again. Pages with something for the host stay.
-@@ -1063,7 +1167,7 @@
+@@ -1063,7 +1163,7 @@
  	}
  
  	mutex_lock(&HOSTFS_I(inode)->open_mutex);
@@ -557,7 +553,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  		fd = -1;
  	mutex_unlock(&HOSTFS_I(inode)->open_mutex);
  	/* The host has the file already, and it is open here. */
-@@ -1518,6 +1622,42 @@
+@@ -1518,6 +1618,42 @@
  	.get_link	= hostfs_get_link,
  };
  
@@ -600,7 +596,7 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
  static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
  {
  	struct inode *root_inode;
-@@ -1529,6 +1669,7 @@
+@@ -1529,6 +1665,7 @@
  	sb->s_op = &hostfs_sbops;
  	sb->s_xattr = hostfs_xattrs;
  	sb->s_d_flags = DCACHE_DONTCACHE;

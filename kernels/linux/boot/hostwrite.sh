@@ -91,14 +91,14 @@ boot_append() {
 import sys
 data = open(sys.argv[1], "rb").read()
 lines = data.splitlines()
-g = {l for l in lines if l.startswith(b"G") and len(l) == 9}
-h = {l for l in lines if l.startswith(b"H") and len(l) == 9}
-want_g = {f"G{i:08d}".encode() for i in range(1000)}
-want_h = {f"H{i:08d}".encode() for i in range(1000)}
+g = [l for l in lines if l.startswith(b"G") and len(l) == 9]
+h = [l for l in lines if l.startswith(b"H") and len(l) == 9]
+want_g = [f"G{i:08d}".encode() for i in range(1000)]
+want_h = [f"H{i:08d}".encode() for i in range(1000)]
 if len(data) != 20000 or len(lines) != 2000 or g != want_g or h != want_h:
     print(f"append: {len(data)} bytes, {len(lines)} lines, g={len(g)}/1000, h={len(h)}/1000", file=sys.stderr)
     sys.exit(1)
-' "$d/share/race" || fail "append: concurrent host and guest O_APPEND lost or corrupted bytes"
+' "$d/share/race" || fail "append: concurrent host and guest O_APPEND lost or reordered bytes"
 }
 
 boot_fuzz() {

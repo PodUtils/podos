@@ -266,8 +266,7 @@ int main(void)
 		dup2(fd, i);
 	setvbuf(stdout, NULL, _IONBF, 0);
 	srandom(atoi(getenv("seed") ?: "42"));
-	if (mount("none", "/h", "hostfs", 0, "/") ||
-	    (mount("none", "/h2", "hostfs", 0, "/,writethrough") && mount("none", "/h2", "hostfs", 0, "/"))) {
+	if (mount("none", "/h", "hostfs", 0, "/") || mount("none", "/h2", "hostfs", 0, "/,writethrough")) {
 		printf("hostwrite: fuzz: no hostfs: %s\n", strerror(errno));
 	} else if (pthread_create(&t, NULL, others, NULL) != 0) {
 		printf("hostwrite: fuzz: pthread_create failed\n");
@@ -277,6 +276,8 @@ int main(void)
 			bad = a_round();
 		atomic_store(&stop, 1);
 		pthread_join(t, NULL);
+		if (!rounds)
+			bad = 1;
 		printf("hostwrite: fuzz: %ld rounds with %ld calls\n", rounds, calls);
 	}
 	printf("\n%s\n", bad ? "PODOS-BOOT-FAIL" : "PODOS-BOOT-OK");
