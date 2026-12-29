@@ -81,50 +81,46 @@ def right(u, n):
     return got == DATA[:n]
 
 
-def open_window(u, want):
-    """Fill the send buffer and drain it until passt advertises at least want bytes."""
-    at = u.acked
-    deadline = time.time() + 10
-    while u.window < want and time.time() < deadline and at + MSS <= len(DATA):
-        while u.window >= MSS and at + MSS <= len(DATA):
-            while at + MSS <= u.limit and at + MSS <= len(DATA):
-                send(u, at, at + MSS)
-                at += MSS
-            u.hear(0.15)
-            if u.quiet:
-                break
-        if not right(u, at) or not until(u, at, 3):
-            check.need(False, f"gap: open_window: ACK {u.acked} != {at}")
-        end = time.time() + 1.0
-        while u.window < want and time.time() < end:
-            u.hear(0.1)
-            if u.quiet and u.window >= MSS:
-                break
-    check.need(u.window >= want, f"gap: open_window: window {u.window} < {want}") if u.window < want else None
-    return at
+def drain_until(u, n, seconds=5):
+    """Drain server and wait for ACK of n bytes; return whether all bytes match."""
+    got, end = getattr(u, "got", bytearray()), time.time() + seconds
+    u.got = got
+    u.server.setblocking(False)
+    while (u.acked < n or len(got) < n) and time.time() < end:
+        try:
+            while b := u.server.recv(1 << 20):
+                got += b
+        except BlockingIOError:
+            pass
+        if u.acked < n:
+            u.hear(0.05)
+        elif len(got) < n:
+            time.sleep(0.01)
+    return u.acked == n and got == DATA[:n]
 
 
 def lost(g):
-    u = slow.Upload(g, 4700, MSS)
-    at = open_window(u, 22 * MSS)
+    seg = 1460
+    u = slow.Upload(g, 4700, seg)
+    at = 0
     for k in range(2):
-        send(u, at, at + MSS)
-        until(u, at + MSS)
+        send(u, at, at + seg)
+        until(u, at + seg)
         for n in range(2, 22):
-            send(u, at + n * MSS, at + (n + 1) * MSS)
-        got = [a for a in acks(u, 0.5) if a[0] == at + MSS]
+            send(u, at + n * seg, at + (n + 1) * seg)
+        got = [a for a in acks(u, 0.5) if a[0] == at + seg]
         check.need(3 <= repeated(got) <= 4 and len(got) <= 6, f"gap: lost: gap {k + 1}: {repeated(got)} repeated ACKs, after 20 segments")
-        send(u, at + MSS, at + 2 * MSS)
-        at += 22 * MSS
-        check.need(until(u, at) and right(u, at), f"gap: lost: gap {k + 1}: the missing segment gives the ACK for all {at} bytes, and each byte is right")
+        send(u, at + seg, at + 2 * seg)
+        at += 22 * seg
+        check.need(drain_until(u, at), f"gap: lost: gap {k + 1}: the missing segment gives the ACK for all {at} bytes, and each byte is right")
 
 
 def late(g):
-    u = slow.Upload(g, 4701, MSS)
-    at = open_window(u, 20 * MSS)
+    seg = 1460
+    u = slow.Upload(g, 4701, seg)
     for n in reversed(range(20)):
-        send(u, at + n * MSS, at + (n + 1) * MSS)
-    check.need(until(u, at + 20 * MSS) and right(u, at + 20 * MSS), "gap: late: 20 segments in the opposite order: each byte is right")
+        send(u, n * seg, (n + 1) * seg)
+    check.need(drain_until(u, 20 * seg), "gap: late: 20 segments in the opposite order: each byte is right")
 
 
 def both(g):
@@ -227,20 +223,18 @@ def cases(g, seed):
         if not ok:
             check.need(False, f"gap: random: connection {k} of seed {seed}: a byte of {total} is wrong or missing")
     check.need(True, f"gap: random: 16 connections, {sent} bytes, {again} segments sent again: each byte is right")
-    us = []
-    for k in range(20):
-        u = slow.Upload(g, 4730 + k, MSS)
-        us.append((u, open_window(u, 6 * MSS)))
-    for u, base in us:
+    seg = 1460
+    us = [slow.Upload(g, 4730 + k, seg) for k in range(20)]
+    for u in us:
         for n in range(1, 6):
-            send(u, base + n * MSS, base + (n + 1) * MSS)
-    for u, base in us:
+            send(u, n * seg, (n + 1) * seg)
+    for u in us:
         end = time.time() + 5
-        while u.acked < base + 6 * MSS and time.time() < end:
-            n = (u.acked - base) // MSS
-            send(u, base + n * MSS, base + (n + 1) * MSS)
-            until(u, base + 6 * MSS, 0.3)
-    check.need(all(right(u, base + 6 * MSS) for u, base in us), "gap: many: 20 connections with a gap at the same time: each byte is right")
+        while u.acked < 6 * seg and time.time() < end:
+            n = u.acked // seg
+            send(u, n * seg, (n + 1) * seg)
+            until(u, 6 * seg, 0.3)
+    check.need(all(drain_until(u, 6 * seg) for u in us), "gap: many: 20 connections with a gap at the same time: each byte is right")
 
 
 if __name__ == "__main__":

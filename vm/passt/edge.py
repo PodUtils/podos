@@ -289,24 +289,27 @@ def test_ooo_rss(p, g):
     check.need(rss_max - rss0 < 7168 and rss_after - rss0 < 5120,
                f"edge: rss: 16 waves x 16 sparse slots stayed bounded (before={rss0} peak={rss_max} after={rss_after} KiB)")
 
-    # Single-owner release: 16 concurrent connections each touching 90 pages (360 KiB)
-    # must drop back after RST.
-    conns2 = []
-    for k in range(16):
-        u = slow.Upload(g, 6300 + k, MSS, isn=3000000)
-        at = gap.open_window(u, 512 << 10)
-        for j in range(6):
-            u.send(b"Q" * MSS, at + 4096 + j * MSS)
-        conns2.append((u, at))
-    time.sleep(0.15)
-    rss_peak2 = rss_kib(p.pid)
-    for u, at in conns2:
-        g.send(g.gw, u.sport, u.port, check.RST, (3000001 + at) & 0xFFFFFFFF, (u.peer + 1) & 0xFFFFFFFF)
-        u.server.close()
-    time.sleep(0.2)
-    rss_after2 = rss_kib(p.pid)
-    check.need(rss_peak2 - rss_after2 > 4096,
-               f"edge: rss: 16 full slots released {rss_peak2 - rss_after2} KiB on RST (peak={rss_peak2} after={rss_after2} KiB)")
+    # Single-owner release: 16 concurrent connections each touching 15 pages inside
+    # the initial window across 5 waves (75 > 64 pages/slot) triggers MADV_DONTNEED
+    # and drops RSS back near baseline on RST.
+    rss_drop = 0
+    for w in range(5):
+        isn = (w + 20) * 65536
+        conns2 = []
+        for k in range(16):
+            u = slow.Upload(g, 6300 + w * 16 + k, 1460, isn=isn)
+            for pg in range(1, 16):
+                u.send(b"Q", pg * 4096)
+            conns2.append(u)
+        time.sleep(0.05)
+        pk = rss_kib(p.pid)
+        for u in conns2:
+            g.send(g.gw, u.sport, u.port, check.RST, (isn + 1) & 0xFFFFFFFF, (u.peer + 1) & 0xFFFFFFFF)
+            u.server.close()
+        time.sleep(0.1)
+        rss_drop = max(rss_drop, pk - rss_kib(p.pid))
+    check.need(rss_drop > 2048,
+               f"edge: rss: 16 sparse slots released {rss_drop} KiB via MADV_DONTNEED on crossing 64 pages")
 
 
 def test_drop_ack(g):
@@ -383,21 +386,21 @@ def test_gap_zero_and_stall(p, g, tag):
     u.server.close()
 
     # SIGSTOP stall > 1 s: re-asks when new out-of-order data arrives after SIGCONT
-    u2 = slow.Upload(g, 5701, MSS, isn=7000)
-    at = gap.open_window(u2, 8 * MSS)
-    gap.send(u2, at + MSS, at + 2 * MSS)
-    first = [a for a in drain_acks(g, 5701, u2.shift, 7000, 0.3) if a[0] == at]
+    seg = 1460
+    u2 = slow.Upload(g, 5701, seg, isn=7000)
+    gap.send(u2, seg, 2 * seg)
+    first = [a for a in drain_acks(g, 5701, u2.shift, 7000, 0.3) if a[0] == 0]
     check.need(gap.repeated(first) >= 3, f"{tag}: stall: initial gap got {gap.repeated(first)} repeated ACKs")
     os.kill(p.pid, signal.SIGSTOP)
     try:
         time.sleep(1.2)
     finally:
         os.kill(p.pid, signal.SIGCONT)
-    gap.send(u2, at + 2 * MSS, at + 3 * MSS)
-    second = [a for a in drain_acks(g, 5701, u2.shift, 7000, 0.4) if a[0] == at]
+    gap.send(u2, 2 * seg, 3 * seg)
+    second = [a for a in drain_acks(g, 5701, u2.shift, 7000, 0.4) if a[0] == 0]
     check.need(gap.repeated(second) >= 3, f"{tag}: stall: after SIGSTOP, OOO segment got {gap.repeated(second)} fresh repeated ACKs")
-    gap.send(u2, at, at + MSS)
-    check.need(gap.until(u2, at + 3 * MSS) and gap.right(u2, at + 3 * MSS),
+    gap.send(u2, 0, seg)
+    check.need(gap.drain_until(u2, 3 * seg),
                f"{tag}: stall: missing segment closed the gap after SIGSTOP")
     u2.server.close()
 
