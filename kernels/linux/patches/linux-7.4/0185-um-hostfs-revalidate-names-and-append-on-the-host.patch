@@ -17,9 +17,9 @@ Fix remaining hostfs identity, revalidation, and concurrent O_APPEND defects
 - In hostfs_refresh(), skip page invalidation when a stat answer is already
   obsolete.
 - For O_APPEND writes, lazily open a host O_APPEND write-only descriptor
-  (hi->append_fd), propagate all errors (never falling back to pwritev), write
-  via writev() on a host thread, flush dirty mapped pages first, and record
-  this FD's own post-write position via lseek64(SEEK_CUR).
+  (hi->append_fd), propagate all errors (never falling back to pwritev), issue
+  one atomic writev() per call up to 1 MiB on a host thread, flush dirty mapped
+  pages first, and record this FD's own post-write position via lseek64(SEEK_CUR).
 
 Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
 ---
@@ -474,42 +474,42 @@ Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
 +	buf = kvmalloc(cap, GFP_KERNEL_ACCOUNT);
 +	if (!buf)
 +		return -ENOMEM;
-+	while (iov_iter_count(from) && !err) {
++	/* Single atomic host writev up to 1 MiB so concurrent host records never interleave mid-call. */
++	if (iov_iter_count(from)) {
 +		size_t want = min_t(size_t, iov_iter_count(from), cap), copied;
 +		struct hostfs_run r = { .fd = afd, .append = 1, .pos = iocb->ki_pos, .end_size = -1 };
 +		struct kvec v;
 +
 +		if (fatal_signal_pending(current)) {
 +			err = -EINTR;
-+			break;
-+		}
-+		copied = copy_from_iter(buf, want, from);
-+		if (!copied) {
-+			err = -EFAULT;
-+			break;
-+		}
-+		v = (struct kvec){ .iov_base = buf, .iov_len = copied };
-+		r.v = &v;
-+		r.n = 1;
-+		r.len = copied;
-+		um_host_run(hostfs_do_write, &r, r.len <= HOSTFS_QUICK);
-+		if (r.ret != (int)r.len) {
-+			iov_iter_revert(from, r.len - max(r.ret, 0));
-+			err = r.ret < 0 ? r.ret : -EIO;
-+		}
-+		if (r.ret > 0) {
-+			loff_t new_end = r.end_size >= 0 ? r.end_size : (iocb->ki_pos + r.ret);
++		} else {
++			copied = copy_from_iter(buf, want, from);
++			if (!copied) {
++				err = -EFAULT;
++			} else {
++				v = (struct kvec){ .iov_base = buf, .iov_len = copied };
++				r.v = &v;
++				r.n = 1;
++				r.len = copied;
++				um_host_run(hostfs_do_write, &r, r.len <= HOSTFS_QUICK);
++				if (r.ret != (int)r.len) {
++					iov_iter_revert(from, r.len - max(r.ret, 0));
++					err = r.ret < 0 ? r.ret : -EIO;
++				}
++				if (r.ret > 0) {
++					loff_t new_end = r.end_size >= 0 ? r.end_size : (iocb->ki_pos + r.ret);
 +
-+			written += r.ret;
-+			if (mapping->nrpages) {
-+				loff_t from_pos = new_end >= r.ret ? new_end - r.ret : 0;
++					written = r.ret;
++					if (mapping->nrpages) {
++						loff_t from_pos = new_end >= r.ret ? new_end - r.ret : 0;
 +
-+				invalidate_inode_pages2_range(mapping, from_pos >> PAGE_SHIFT, -1);
++						invalidate_inode_pages2_range(mapping, from_pos >> PAGE_SHIFT, -1);
++					}
++					hostfs_changed(inode, new_end);
++					iocb->ki_pos = new_end;
++				}
 +			}
-+			hostfs_changed(inode, new_end);
-+			iocb->ki_pos = new_end;
 +		}
-+		cond_resched();
 +	}
 +	kvfree(buf);
 +	return written ?: err;
