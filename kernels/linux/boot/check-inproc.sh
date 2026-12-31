@@ -33,7 +33,7 @@ READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" "$here/../../..
 printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" "fs hostfs" "fs xfs" "fs btrfs" \
 	"net vec0 10.53.0.2/24 10.53.0.1" "vecnet vec0 10.53.0.1" "cpu 300" "file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 	"file /sys/module/apparmor/parameters/enabled Y" "noarg uml_" "vdso" "fusemap" "guestpages 8" "cowprot 5" "unmap2 5" "refill 10" "upper 5" "low 5" growmap around remote "chunk 10" \
-	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" trapnr cpuinfo netdevs "forkcow 250 8" "bench 300" "badframe" "sigbus" "segbase" gsinsn fpregs "nxjump" "nxjump limit" "bigrange" populate "oddflags 6" "stacks" "textpatch" "swapped" swapwin moveback smaps "badbuf /" >"$dir/root/checks"
+	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" trapnr cpuinfo netdevs "forkcow 250 8" "bench 300" "badframe" "sigbus" "segbase" gsinsn fpregs "nxjump" "nxjump limit" "bigrange" populate "oddflags 6" "stacks" "textpatch" "swapped" swapwin moveback "badbuf /" >"$dir/root/checks"
 PATH="$PATH:/usr/sbin:/sbin"
 if command -v mkfs.ext4 >/dev/null && command -v e2fsck >/dev/null; then
 	truncate -s 64M "$dir/ext4.img"
@@ -159,6 +159,30 @@ if [ "${#disk[@]}" -gt 0 ]; then
 	[ "$r" = 0 ] || fail "aged: mem=1G, and the machine took more from the host: $took"
 	echo "boot check $target: aged: mem=1G, $took"
 	rm -f "$dir/aged.img"
+fi
+# stale5 (GitHub #84, T-341): at vm.max_map_count the host refuses to split a mapping. No old
+# private memory shows through a file after that, and mprotect() says what it has done.
+maplim="$(cat /proc/sys/vm/max_map_count 2>/dev/null || echo 0)"
+if [ "${#disk[@]}" -gt 0 ] && [ "$maplim" -gt 0 ] && [ "$maplim" -le 80000 ]; then
+	truncate -s 600M "$dir/stale5.img"
+	mkfs.ext4 -q -F -E lazy_itable_init=0,lazy_journal_init=0 "$dir/stale5.img"
+	[ "${#as[@]}" = 0 ] || chown 1000:1000 "$dir/stale5.img"
+	echo "stale5 /dev/ubda" >"$dir/root/checks"
+	(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/stale5.cpio.gz"
+	log="$dir/stale5.log" rc=0
+	"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 10 180 "$dir/linux" mem=2G ncpus=2 "ubd0=$dir/stale5.img" \
+		initrd="$dir/stale5.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=stale5 panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+	if [ "$rc" != 0 ] || ! grep -aq 'PODOS-BOOT-OK' "$log"; then
+		grep -a 'stale5\|BUG:\|not syncing' "$log" | tail -n 15 | cut -c1-200 >&2
+		fail "stale5: exit $rc"
+	fi
+	# The program that ended must have ended for this, and not for want of memory.
+	! grep -aq 'stale5\[hardlimit\]: pass (signal' "$log" || grep -aq '^um: .*the host refuses a change of a mapping' "$log" ||
+		fail "stale5: hardlimit ended, and the kernel does not say why"
+	grep -a 'podos-boot: stale5' "$log" | sed "s/^podos-boot/boot check $target/"
+	rm -f "$dir/stale5.img"
+elif [ "${#disk[@]}" -gt 0 ]; then
+	echo "boot check $target: stale5: skipped: vm.max_map_count of the host is $maplim, and the check needs at most 80000"
 fi
 # short (T-095): the host has too little memory left all the time, because
 # somebody else has it (um.host_low: from how little on the host counts as short).

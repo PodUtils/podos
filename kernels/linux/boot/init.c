@@ -79,7 +79,7 @@ int thpsplit_check(void);
 int swapthp_check(const char *dev, long mib, long limit);
 int forkburst_check(int n, int ms);
 int umlthreads_check(const char *line);
-int moveback_check(void), smaps_check(void);
+int moveback_check(void), stale5_check(const char *dev), stale5_cg_exec(const char *dir);
 
 // The built-in tuning: each file must contain the text (lru_gen: any
 // value but 0x0000).
@@ -350,7 +350,7 @@ static const struct {
 } plain[] = {
 	{"vdso\n", vdso_check}, {"sigbus\n", sigbus_check}, {"nxjump\n", nxjump_check}, {"nxjump limit\n", nxlimit_check},
 	{"fusemap\n", fusemap_check}, {"thpsplit\n", thpsplit_check}, {"uffd\n", uffd_check},
-	{"xt6\n", xt6_check}, {"nat\n", nat_check}, {"segbase\n", segbase_check}, {"bigrange\n", bigrange_check}, {"populate\n", populate_check}, {"gsinsn\n", gsinsn_check}, {"fpregs\n", fpregs_check}, {"swapwin\n", swapwin_check}, {"smaps\n", smaps_check}, {"moveback\n", moveback_check}, {"forkframe\n", forkframe_check}, {NULL, NULL},
+	{"xt6\n", xt6_check}, {"nat\n", nat_check}, {"segbase\n", segbase_check}, {"bigrange\n", bigrange_check}, {"populate\n", populate_check}, {"gsinsn\n", gsinsn_check}, {"fpregs\n", fpregs_check}, {"swapwin\n", swapwin_check}, {"moveback\n", moveback_check}, {"forkframe\n", forkframe_check}, {NULL, NULL},
 };
 
 // Run the checks of the list file path; -1 when there is no such file.
@@ -389,12 +389,10 @@ static int list_check(const char *path)
 			ok = !bench_run(ms > 0 ? ms : 1);
 		else if (sscanf(line, "maplimit %ld %d", &pages, &ms) == 2)
 			ok = !maplimit_check(pages, ms);
-		else if (sscanf(line, "ext4rw %255s %d", a, &ms) == 2)
-			ok = !ext4_check(a, ms);
-		else if (sscanf(line, "freerep %ld %255s %d", &pages, a, &ms) == 3)
-			ok = !freerep_check(pages, a, ms);
-		else if (sscanf(line, "hostvdso %d", &ms) == 1)
-			ok = !hostvdso_check(ms);
+		else if (sscanf(line, "ext4rw %255s %d", a, &ms) == 2) ok = !ext4_check(a, ms);
+		else if (sscanf(line, "stale5 %255s", a) == 1) ok = !stale5_check(a);
+		else if (sscanf(line, "freerep %ld %255s %d", &pages, a, &ms) == 3) ok = !freerep_check(pages, a, ms);
+		else if (sscanf(line, "hostvdso %d", &ms) == 1) ok = !hostvdso_check(ms);
 		else if (strcmp(line, "panic\n") == 0)	/* never comes back */
 			ok = !write(open("/proc/sysrq-trigger", O_WRONLY), "c", 1);
 		else if (sscanf(line, "pgtables %d", &ms) == 1)
@@ -456,6 +454,7 @@ int main(int argc, char **argv)
 	if (argc > 1 && strcmp(argv[1], "-exit") == 0 && getpid() != 1)
 		return 0;
 	if (argc > 1 && strcmp(argv[1], "-fpregs") == 0) return fpregs_exec();
+	if (argc > 2 && strcmp(argv[1], "-stale5-cg") == 0) return stale5_cg_exec(argv[2]);
 	if (argc > 1 && (strcmp(argv[1], "-gsbase") == 0 || strcmp(argv[1], "-nxjump") == 0))
 		return argv[1][1] == 'g' ? segbase_exec() : nxjump_exec();
 	init_argv = argv;

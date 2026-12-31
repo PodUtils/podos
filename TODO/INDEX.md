@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**237 entries: 50 open, 23 partial, 0 blocked, 164 done.**
+**239 entries: 53 open, 23 partial, 0 blocked, 163 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
-| P0 | 0 | 0 | 0 | 2 | 2 |
+| P0 | 1 | 0 | 0 | 2 | 3 |
 | P1 | 1 | 8 | 0 | 66 | 75 |
-| P2 | 20 | 8 | 0 | 69 | 97 |
-| P3 | 29 | 7 | 0 | 27 | 63 |
-| All | 50 | 23 | 0 | 164 | 237 |
+| P2 | 21 | 8 | 0 | 68 | 97 |
+| P3 | 30 | 7 | 0 | 27 | 64 |
+| **All** | 53 | 23 | 0 | 163 | 239 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -269,7 +269,7 @@ There is no `XL`: split larger work into two entries.
 | [T-330](core.md) | P1 | M | M1 | defect | done | UML: TCP connections of the guest hang for minutes after passt stood still under full load |
 | [T-331](core.md) | P2 | S | M1 | defect | done | passt resets a connection when a program of the guest reads nothing for four minutes |
 | [T-332](core.md) | P2 | S | M1 | defect | done | passt resets a new connection to the guest when the guest still has an old one with the same port |
-| [T-333](core.md) | P2 | S | M1 | defect | done | uml-inproc: /proc/PID/smaps does not count private memory |
+| [T-333](core.md) | P2 | M | M1 | defect | open | uml-inproc: /proc/PID/smaps does not count private memory |
 | [T-334](core.md) | P2 | M | M1 | defect | open | uml-inproc: the watcher does not see each wait for a claim of a stopped process |
 | [T-335](core.md) | P2 | M | M1 | defect | open | passt: what a reader found beside the repair 0016 |
 | [T-336](core.md) | P2 | M | M1 | defect | open | UML: small findings of the readers of 2026-12-26 |
@@ -277,3 +277,5 @@ There is no `XL`: split larger work into two entries.
 | [T-338](core.md) | P3 | M | M2 | measurement | open | uml-inproc: a fork in the guest costs 1.6 to 1.8 times one of the host |
 | [T-339](core.md) | P2 | M | M1 | defect | open | passt: one connection of 268 timed out after passt had stood still for 19 s |
 | [T-340](core.md) | P2 | M | M1 | chore | open | The load test of a VM is only on a branch |
+| [T-341](core.md) | P0 | M | M1 | defect | open | uml-inproc: at vm.max_map_count a refused munmap() is dropped, and a mapped file shows old private memory (GitHub #84) |
+| [T-342](core.md) | P3 | S | M1 | defect | open | passt: what a reader found in the patches 0017 and 0018 |

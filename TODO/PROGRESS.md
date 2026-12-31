@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 237 entries: 50 open, 23 partial, 0 blocked, 164 done.
+`TODO/INDEX.md` holds 239 entries: 53 open, 23 partial, 0 blocked, 163 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -167,6 +167,9 @@ releases of 2026-12-26. An entry that waits for somebody says so: take the next 
     of a stopped process.
 73. T-338 (P3, M2): uml-inproc: a fork in the guest costs 1.6 to 1.8 times one of
     the host.
+74. T-333 (P2, M1): uml-inproc: `/proc/PID/smaps` does not count private memory. Its patch is out of the series
+    since 2026-12-31: a reader found two faults in it.
+75. T-342 (P3, M1): passt: what a reader found in the patches 0017 and 0018.
 
 New asks of podvm (#2) and podinit (#3) come first.
 

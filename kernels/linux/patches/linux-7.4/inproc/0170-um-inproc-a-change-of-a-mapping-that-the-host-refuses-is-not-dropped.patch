@@ -1,0 +1,1113 @@
+Subject: [PATCH] um: inproc: a change of a mapping that the host refuses is not dropped
+
+The host process of a program can have vm.max_map_count mappings (65,530). At that number the host answers ENOMEM to each call that
+needs one mapping more, also to an munmap() in the middle of a mapping. um_seg_unmap() dropped that answer: the guest removed the area
+and told the program so, and the old private memory stayed mapped. A file that was mapped there next comes in by faults. There was no
+fault where the old memory lay, so the program read its own old memory in place of the file, with no error (GitHub #84). A program comes
+there with a large file whose pages are scattered in memory: each takes a mapping of its own at the host.
+
+The mappings of guest pages are a cache of the page tables, and um_evict() already drops them when a guest page finds no room. Now each
+other change does that too, and no answer is dropped:
+
+- munmap(), a private mapping, a page that fills a hole, mremap(), and the page that the kernel takes over: um_evict(), then once more.
+  um_evict() runs under the lock of um_tlb_sync(), as before: without it, it could unmap private memory that has just taken the place of a
+  guest page.
+- When there is no room after that: a new mapping stays a hole, and its faults try again for each page. mprotect() fails with ENOMEM as on
+  any machine, and with each other error of the host. So the host comes first now, before the VMA changes or merges, and a part that has changed goes back.
+- When the old memory cannot go: the program ends with the line that a guest page without room gave already. The mark comes
+  under the lock that each fault takes to fill a hole, before the unmap, and such a fault looks at the mark. So a thread that is in the middle of a
+  write() gets an error, and no zeros go into the file.
+- A fork child that must not have an area of its parent tries a second time, when its other areas are gone, and ends if that fails.
+- A process whose last program left a mapping that the host does not take away is emptied, and not used again as it is.
+- A program file whose image cannot be mapped does not leave what lay there before.
+
+Below the limit the host gets the same calls as before. That of mprotect() comes before the VMA changes, and a page of a program file that
+has no mapping yet costs it one mincore() more.
+
+Origin: podos, GitHub #84 (T-341).
+Reproducer: the check "stale5" of kernels/linux/boot/check-inproc.sh.
+
+---
+ arch/um/include/asm/inproc.h |  22 +++-
+ arch/um/inproc/host.c        |  18 ++-
+ arch/um/inproc/image.c       |  28 ++++-
+ arch/um/inproc/keep.c        |  96 ++++++++++++----
+ arch/um/inproc/mm.c          | 266 +++++++++++++++++++++++++++++++++----------
+ arch/um/inproc/trap.c        |   4 +-
+ arch/um/inproc/turn.c        |   4 +
+ mm/mprotect.c                |  16 ++-
+ 8 files changed, 355 insertions(+), 99 deletions(-)
+
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index 998ec86..ba4c609 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -149,6 +149,7 @@ struct um_hproc {
+ 	arch_spinlock_t seg_lock;
+ 	bool keeping;			/* some segments may be KEPT */
+ 	int nr_seg;			/* -1: not followed */
++	int refused;			/* the host has refused to take a mapping away, and nobody has dealt with it yet: its error */
+ 	const void *key;		/* the program */
+ 	unsigned long started;		/* jiffies */
+ 	unsigned long resv_start, resv_end;
+@@ -167,11 +168,13 @@ struct um_hproc {
+ void um_seg_note(struct um_hproc *hp, unsigned long start, unsigned long end, int kind, int prot, u64 off, u64 base);
+ long um_seg_map(struct um_hproc *hp, unsigned long start, unsigned long end, int kind, int prot, u64 off, u64 base,
+ 		unsigned long hole, unsigned long hole_end);
+-void um_seg_drop_range(struct um_hproc *hp, unsigned long start, unsigned long end);
+-void um_seg_unmap(struct um_hproc *hp, unsigned long start, unsigned long end, bool exec);
+-void um_seg_protect(struct um_hproc *hp, unsigned long start, unsigned long end, int prot);
+-void um_seg_drop(struct um_hproc *hp);
+-void um_seg_lose(struct um_hproc *hp);
++void um_seg_drop_range(struct mm_struct *mm, struct um_hproc *hp, unsigned long start, unsigned long end);
++void um_seg_unmap(struct mm_struct *mm, struct um_hproc *hp, unsigned long start, unsigned long end, bool exec);
++void um_seg_protect(struct mm_struct *mm, struct um_hproc *hp, unsigned long start, unsigned long end, int prot);
++void um_seg_drop(struct mm_struct *mm, struct um_hproc *hp);
++void um_seg_lose(struct mm_struct *mm, struct um_hproc *hp);
++void um_seg_forget(struct um_hproc *hp);
++void um_seg_check(struct mm_struct *mm, struct um_hproc *hp);
+ bool um_seg_recycle(struct um_hproc *hp);
+ extern unsigned long um_nr_kept, um_nr_mapped, um_nr_reset;
+ 
+@@ -314,10 +317,17 @@ void um_map_begin(struct mm_struct *mm, unsigned long *flags);
+ void um_map_end(struct mm_struct *mm, unsigned long start, unsigned long end, unsigned long flags);
+ void um_sync_before_fork(struct mm_struct *mm);
+ void um_unmap_user(void);
++long um_host_call(struct mm_struct *mm, long nr, unsigned long a, unsigned long b, unsigned long c, unsigned long d, unsigned long e,
++		  unsigned long f);
++long um_host_call_locked(struct mm_struct *mm, long nr, unsigned long a, unsigned long b, unsigned long c, unsigned long d, unsigned long e,
++			 unsigned long f);
++bool um_make_hole(struct mm_struct *mm, unsigned long start, unsigned long end);
++void um_mm_refused(struct mm_struct *mm, long err);
+ void um_vma_map(struct vm_area_struct *vma, unsigned long start, unsigned long end, bool populate);
+ void um_vma_unmap(struct vm_area_struct *vma, unsigned long start, unsigned long end);
+ bool um_replace_at_once(struct mm_struct *mm, unsigned long len);
+-void um_vma_protect(struct vm_area_struct *vma, unsigned long start, unsigned long end);
++int um_vma_protect(struct vm_area_struct *vma, unsigned long start, unsigned long end, unsigned long newflags);
++void um_vma_protected(struct vm_area_struct *vma, unsigned long start, unsigned long end);
+ unsigned long um_vma_move(struct vm_area_struct *old_vma, struct vm_area_struct *new_vma, unsigned long from, unsigned long to,
+ 			  unsigned long len);
+ void um_vma_move_back(struct vm_area_struct *new_vma, struct vm_area_struct *vma, unsigned long from, unsigned long to, unsigned long len);
+diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
+index d587812..f4717e3 100644
+--- a/arch/um/inproc/host.c
++++ b/arch/um/inproc/host.c
+@@ -286,6 +286,7 @@ static void um_hp_init(struct um_hproc *hp, struct um_hthread *ht)
+ 	hp->stay = -1;
+ 	hp->nwork = 0;
+ 	hp->work = NULL;
++	hp->refused = 0;
+ 	hp->seg_lock = (arch_spinlock_t)__ARCH_SPIN_LOCK_UNLOCKED;
+ 	hp->keeping = false;
+ 	hp->nr_seg = -1;
+@@ -583,6 +584,7 @@ static void um_hp_recycle(struct um_hproc *hp, struct um_hthread *self, bool emp
+ 			hp->key = NULL;
+ 			hp->nr_seg = 0;
+ 			hp->keeping = false;
++			hp->refused = 0;
+ 			/* Promised processes are already spoken for by execs. */
+ 			if (READ_ONCE(um_nr_clean) - READ_ONCE(um_promises) >= UM_CLEAN_MAX)
+ 				goto end;
+@@ -716,7 +718,8 @@ void __noreturn um_park(struct um_hthread *from, struct um_hthread *to, int rele
+ void __noreturn um_child(struct um_hthread *ht)
+ {
+ 	struct um_hproc *hp = ht->hp;
+-	int i;
++	int i, k;
++	long ret;
+ 
+ 	UM_TRACE("child:first", 0);
+ 	um_thread_setup(ht);
+@@ -728,8 +731,15 @@ void __noreturn um_child(struct um_hthread *ht)
+ 			hp->rescore = false;
+ 			um_write_score(0, hp->score);
+ 		}
+-		for (i = 0; i < hp->nwork; i++)
+-			h_munmap(hp->work[i].start, hp->work[i].len);
++		/* at vm.max_map_count the host refuses a piece in the middle of a mapping: once more, when the others have made room */
++		for (k = 0; k < 2 && (!k || hp->refused); k++)
++			for (hp->refused = 0, i = 0; i < hp->nwork; i++) {
++				ret = h_munmap(hp->work[i].start, hp->work[i].len);
++				if (unlikely(ret))
++					hp->refused = ret;
++			}
++		if (unlikely(hp->refused))
++			um_hprintf("um: the host refuses a fork child to unmap what is not its own (%d, vm.max_map_count?): it ends\n", hp->refused);
+ 		if (hp->drop_top) {
+ 			hp->drop_top = false;
+ 			um_drop_top(NULL);
+@@ -1394,7 +1404,7 @@ struct um_hproc *um_hp_fork(struct mm_struct *oldmm, struct mm_struct *mm)
+ 	n = 0;
+ 	if (WARN_ON_ONCE(!um_hp_is_here(ohp)))
+ 		goto fail;
+-	um_seg_drop(ohp);
++	um_seg_drop(oldmm, ohp);
+ 	um_ht_init(ht);
+ 	um_hp_init(hp, ht);
+ 	if (max) {
+diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
+index 1183505..ddc3cdf 100644
+--- a/arch/um/inproc/image.c
++++ b/arch/um/inproc/image.c
+@@ -527,7 +527,10 @@ bool um_image_promote(struct vm_area_struct *vma)
+ 	if (!good)
+ 		return false;
+ 	vm_flags_clear(vma, VM_UMFILE);
+-	um_vma_map(vma, vma->vm_start, vma->vm_end, false);
++	/* not um_vma_map(): with an error the text that is mapped stays, and it is right too */
++	um_image_map(vma, vma->vm_start, vma->vm_end, false);
++	if (um_touch_ptes(vma->vm_mm, vma->vm_start, vma->vm_end, _PAGE_NEEDSYNC))
++		um_tlb_flush_now(vma->vm_mm);
+ 	return true;
+ }
+ 
+@@ -622,23 +625,29 @@ int um_image_map(struct vm_area_struct *vma, unsigned long start, unsigned long
+ 		 * or write to them.
+ 		 */
+ 		ret = -EEXIST;
++		if (unlikely(READ_ONCE(vma->vm_mm->context.lost))) {		/* no hole: um_mm_refused() */
++			ret = -EFAULT;
++			goto mapped;
++		}
+ 		if (!um_has_guest_page(vma->vm_mm, lo, hi))
+ 			ret = h_mmap(lo, hi - lo, prot, MAP_PRIVATE | MAP_FIXED_NOREPLACE | MAP_NORESERVE, um_image_fd,
+ 				     p.base + um_vma_pos(vma, lo));
+ 		if (ret != (long)lo) {
+ 			lo = start;
+ 			hi = end;
+-			ret = h_mmap(start, end - start, prot, MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE, um_image_fd,
+-				     p.base + pos);
++			ret = um_host_call_locked(vma->vm_mm, __NR_mmap, start, end - start, prot,
++						  MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE, um_image_fd, p.base + pos);
+ 			um_seg_note(hp, start, end, UM_SEG_IMG, prot, p.base + pos, p.base);
+ 		} else {
+ 			um_seg_note(hp, lo, hi, UM_SEG_IMG, prot, p.base + um_vma_pos(vma, lo), p.base);
+ 		}
++mapped:
+ 		if (ret < 0 && ret > -4096)
+ 			err = ret;
+ 		um_map_end(vma->vm_mm, lo, err ? lo : hi, flags);
+ 		if (pte)
+ 			pte_unmap_unlock(pte, ptl);
++		um_seg_check(vma->vm_mm, hp);
+ 		goto out;
+ 	}
+ 
+@@ -674,12 +683,21 @@ done:
+ 			um_map_begin(vma->vm_mm, &flags);
+ 			ret = um_seg_map(hp, run, addr, UM_SEG_IMG, prot, img->base + um_vma_pos(vma, run), img->base,
+ 					 hole, hole_end);
++			if (unlikely(ret < 0)) {
++				um_seg_lose(NULL, hp);
++				if (um_make_hole(vma->vm_mm, run, addr))
++					ret = 0;	/* its faults come here again */
++			}
+ 			um_map_end(vma->vm_mm, run, ret < 0 ? run : addr, flags);
+-			if (ret < 0)
++			if (unlikely(ret < 0)) {
++				um_mm_refused(vma->vm_mm, ret);
+ 				err = ret;
++				goto out;
++			}
++			um_seg_check(vma->vm_mm, hp);
+ 		}
+ 		if (!have)
+-			um_seg_unmap(hp, addr, next, false);
++			um_seg_unmap(vma->vm_mm, hp, addr, next, false);
+ 		run = next;
+ 	}
+ out:
+diff --git a/arch/um/inproc/keep.c b/arch/um/inproc/keep.c
+index f97665c..fc78cc7 100644
+--- a/arch/um/inproc/keep.c
++++ b/arch/um/inproc/keep.c
+@@ -26,6 +26,31 @@
+ 
+ unsigned long um_nr_kept, um_nr_mapped, um_nr_reset;
+ 
++/*
++ * What must go from the host process and does not would show through whatever is mapped there next by faults. A change below that the
++ * host refuses is noted, and who has asked for it ends the program (seg_refused()). The list is short, and the program has just begun:
++ * it has no 65,530 mappings yet. So nothing here tries to make room.
++ */
++static void seg_result(struct um_hproc *hp, long ret)
++{
++	if (unlikely(ret < 0 && ret > -4096))
++		WRITE_ONCE(hp->refused, ret);
++}
++
++/* No mm: the caller holds the lock of um_tlb_sync(), and calls um_seg_check() when it has given that back */
++static void seg_refused(struct mm_struct *mm, struct um_hproc *hp)
++{
++	int err = READ_ONCE(hp->refused);
++
++	if (unlikely(err) && mm)
++		um_mm_refused(mm, err);
++}
++
++void um_seg_check(struct mm_struct *mm, struct um_hproc *hp)
++{
++	seg_refused(mm, hp);
++}
++
+ /* Guest CPUs, and at the end a host thread without one: no spinlock_t */
+ #define seg_lock(hp, flags) do {							\
+ 	local_irq_save(flags);								\
+@@ -172,7 +197,9 @@ static long seg_put(struct um_hproc *hp, unsigned long start, unsigned long end,
+ 			seg_new(hp, at[i], at[i + 1], kind, prot, off + (at[i] - start), base);
+ 	}
+ 	if (at[1] < at[2]) {
+-		h_munmap(at[1], at[2] - at[1]);
++		ret = h_munmap(at[1], at[2] - at[1]);
++		if (ret)
++			err = ret;
+ 		if (READ_ONCE(hp->nr_seg) >= 0)
+ 			seg_cut(hp, at[1], at[2]);
+ 	}
+@@ -192,7 +219,7 @@ static void seg_settle(struct um_hproc *hp)
+ 		if (!s->kept || s->start < start || s->end > end)
+ 			continue;
+ 		if (s->start < hp->resv_hole_end && s->end > hp->resv_hole) {
+-			h_munmap(s->start, s->end - s->start);
++			seg_result(hp, h_munmap(s->start, s->end - s->start));
+ 			memmove(s, s + 1, (hp->nr_seg - i - 1) * sizeof(*s));
+ 			hp->nr_seg--;
+ 			i--;
+@@ -209,7 +236,7 @@ static void seg_settle(struct um_hproc *hp)
+ 		s->prot = s->prot0 = hp->resv_prot;
+ 		s->cow = 0;
+ 		s->kept = 0;
+-		seg_mmap(s->start, s->end, s->kind, s->prot, s->off);
++		seg_result(hp, seg_mmap(s->start, s->end, s->kind, s->prot, s->off));
+ 	}
+ }
+ 
+@@ -264,7 +291,7 @@ long um_seg_map(struct um_hproc *hp, unsigned long start, unsigned long end, int
+ 		if (s->kept && s->kind == kind && s->prot == prot && (kind == UM_SEG_ANON || s->off == off + (at - start)) &&
+ 		    (!resv || at == start)) {
+ 			if (s->hidden) {
+-				h_mprotect(s->start, s->end - s->start, s->prot);
++				seg_result(hp, h_mprotect(s->start, s->end - s->start, s->prot));
+ 				s->hidden = 0;
+ 			}
+ 			s->kept = 0;
+@@ -272,7 +299,7 @@ long um_seg_map(struct um_hproc *hp, unsigned long start, unsigned long end, int
+ 		} else if (s->kept && resv && s->load == start && s->load_base == base) {
+ 			/* stays */
+ 			if (s->start < hole_end && s->end > hole && !s->hidden) {
+-				h_mprotect(s->start, s->end - s->start, PROT_NONE);
++				seg_result(hp, h_mprotect(s->start, s->end - s->start, PROT_NONE));
+ 				s->hidden = 1;
+ 			}
+ 		} else {
+@@ -308,11 +335,11 @@ long um_seg_map(struct um_hproc *hp, unsigned long start, unsigned long end, int
+ 			err = ret;
+ 	}
+ 	seg_unlock(hp, flags);
+-	return err;
++	return err ?: READ_ONCE(hp->refused);
+ all:
+ 	ret = seg_put(hp, start, end, kind, prot, off, base, hole, hole_end);
+ 	seg_unlock(hp, flags);
+-	return ret;
++	return ret ?: READ_ONCE(hp->refused);
+ }
+ 
+ /* Nothing of the last program stays that this one has not asked for */
+@@ -324,7 +351,7 @@ static void seg_drop(struct um_hproc *hp)
+ 		seg_settle(hp);
+ 	for (i = k = 0; i < hp->nr_seg; i++) {
+ 		if (hp->seg[i].kept)
+-			h_munmap(hp->seg[i].start, hp->seg[i].end - hp->seg[i].start);
++			seg_result(hp, h_munmap(hp->seg[i].start, hp->seg[i].end - hp->seg[i].start));
+ 		else
+ 			hp->seg[k++] = hp->seg[i];
+ 	}
+@@ -333,7 +360,7 @@ static void seg_drop(struct um_hproc *hp)
+ 	hp->keeping = false;
+ }
+ 
+-void um_seg_drop(struct um_hproc *hp)
++void um_seg_drop(struct mm_struct *mm, struct um_hproc *hp)
+ {
+ 	unsigned long flags;
+ 
+@@ -342,13 +369,14 @@ void um_seg_drop(struct um_hproc *hp)
+ 	seg_lock(hp, flags);
+ 	seg_drop(hp);
+ 	seg_unlock(hp, flags);
++	seg_refused(mm, hp);
+ }
+ 
+ /*
+  * Nothing of the last program stays in [start, end). Below the stack above all: the stack would grow into it without a
+  * fault, the guest would not know, and um_seg_drop() would take pages that are in use.
+  */
+-void um_seg_drop_range(struct um_hproc *hp, unsigned long start, unsigned long end)
++void um_seg_drop_range(struct mm_struct *mm, struct um_hproc *hp, unsigned long start, unsigned long end)
+ {
+ 	unsigned long flags;
+ 	int i, k;
+@@ -360,44 +388,68 @@ void um_seg_drop_range(struct um_hproc *hp, unsigned long start, unsigned long e
+ 		struct um_seg *s = &hp->seg[i];
+ 
+ 		if (s->kept && s->end > start && s->start < end)
+-			h_munmap(s->start, s->end - s->start);
++			seg_result(hp, h_munmap(s->start, s->end - s->start));
+ 		else
+ 			hp->seg[k++] = *s;
+ 	}
+ 	if (hp->nr_seg > 0)
+ 		hp->nr_seg = k;
+ 	seg_unlock(hp, flags);
++	seg_refused(mm, hp);
+ }
+ 
+ /* Something happens that is not followed */
+-void um_seg_lose(struct um_hproc *hp)
++void um_seg_lose(struct mm_struct *mm, struct um_hproc *hp)
+ {
+ 	unsigned long flags;
+ 
+-	if (READ_ONCE(hp->nr_seg) < 0)
++	if (READ_ONCE(hp->nr_seg) < 0) {
++		seg_refused(mm, hp);
+ 		return;
++	}
+ 	seg_lock(hp, flags);
+ 	seg_drop(hp);
+ 	hp->nr_seg = -1;
+ 	seg_unlock(hp, flags);
++	seg_refused(mm, hp);
++}
++
++/* All of the program goes from the host process (um_mm_refused()): there is nothing left to follow */
++void um_seg_forget(struct um_hproc *hp)
++{
++	unsigned long flags;
++
++	seg_lock(hp, flags);
++	hp->nr_seg = -1;
++	hp->keeping = false;
++	hp->resv_end = 0;
++	hp->refused = 0;
++	seg_unlock(hp, flags);
+ }
+ 
+ /*
+  * Unmap [start, end). While the kernel loads a program (exec) it cuts off the end of its own reservation, and maps the
+  * segments there next: what is kept in the range stays.
+  */
+-void um_seg_unmap(struct um_hproc *hp, unsigned long start, unsigned long end, bool exec)
++void um_seg_unmap(struct mm_struct *mm, struct um_hproc *hp, unsigned long start, unsigned long end, bool exec)
+ {
+ 	unsigned long flags, at = start;
++	long ret;
+ 	int i;
+ 
+ 	if (READ_ONCE(hp->nr_seg) < 0 || !exec || !hp->keeping) {
+ 		if (!exec) {
+-			um_seg_drop(hp);
++			um_seg_drop(mm, hp);
+ 			hp->loading = false;
+ 		}
+-		h_munmap(start, end - start);
++		/* a piece in the middle of a mapping, and the process has vm.max_map_count of them: it stays, and the program believes it is gone */
++		ret = h_munmap(start, end - start);
++		if (unlikely(ret == -ENOMEM))
++			ret = um_host_call(mm, __NR_munmap, start, end - start, 0, 0, 0, 0);
++		if (unlikely(ret))
++			um_mm_refused(mm, ret);
+ 		um_seg_note(hp, start, end, 0, 0, 0, 0);
++		seg_refused(mm, hp);
+ 		return;
+ 	}
+ 	seg_lock(hp, flags);
+@@ -407,7 +459,7 @@ void um_seg_unmap(struct um_hproc *hp, unsigned long start, unsigned long end, b
+ 	else if (hp->resv_end)
+ 		seg_settle(hp);
+ 	if (!seg_split(hp, start) || !seg_split(hp, end)) {
+-		h_munmap(start, end - start);
++		seg_result(hp, h_munmap(start, end - start));
+ 		goto out;
+ 	}
+ 	for (i = seg_find(hp, start); at < end; i++) {
+@@ -419,17 +471,18 @@ void um_seg_unmap(struct um_hproc *hp, unsigned long start, unsigned long end, b
+ 		at = s->end;
+ 		if (s->kept)
+ 			continue;
+-		h_munmap(s->start, s->end - s->start);
++		seg_result(hp, h_munmap(s->start, s->end - s->start));
+ 		memmove(s, s + 1, (hp->nr_seg - i - 1) * sizeof(*s));
+ 		hp->nr_seg--;
+ 		i--;
+ 	}
+ out:
+ 	seg_unlock(hp, flags);
++	seg_refused(mm, hp);
+ }
+ 
+ /* The protection of [start, end) is about to change at the host */
+-void um_seg_protect(struct um_hproc *hp, unsigned long start, unsigned long end, int prot)
++void um_seg_protect(struct mm_struct *mm, struct um_hproc *hp, unsigned long start, unsigned long end, int prot)
+ {
+ 	unsigned long flags;
+ 	int i;
+@@ -449,6 +502,7 @@ void um_seg_protect(struct um_hproc *hp, unsigned long start, unsigned long end,
+ 		}
+ 	}
+ 	seg_unlock(hp, flags);
++	seg_refused(mm, hp);
+ }
+ 
+ /* ---- on a host thread without a guest CPU: the program has ended ---- */
+@@ -509,7 +563,7 @@ bool um_seg_recycle(struct um_hproc *hp)
+ 
+ 	hp->resv_end = 0;
+ 	hp->load_end = 0;
+-	if (hp->nr_seg <= 0 || !hp->key)
++	if (hp->nr_seg <= 0 || !hp->key || hp->refused)
+ 		return false;
+ 	fd = um_pagemap_fd();
+ 	if (fd < 0)
+@@ -518,7 +572,7 @@ bool um_seg_recycle(struct um_hproc *hp)
+ 		struct um_seg *s = &hp->seg[i];
+ 
+ 		if (s->kept || s->kind == UM_SEG_GUEST || s->end - s->start > SZ_16M) {
+-			h_munmap(s->start, s->end - s->start);
++			ok = !h_munmap(s->start, s->end - s->start);	/* refused: um_unmap_user() takes all */
+ 			continue;
+ 		}
+ 		if (s->cow || s->prot != s->prot0)
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index 559a157..7284ce8 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -18,6 +18,7 @@
+ #include <linux/mmu_context.h>
+ #include <linux/oom.h>
+ #include <linux/pagemap.h>
++#include <linux/ratelimit.h>
+ #include <linux/rmap.h>
+ #include <linux/sched/mm.h>
+ #include <linux/sched/signal.h>
+@@ -164,6 +165,9 @@ int arch_dup_mmap(struct mm_struct *oldmm, struct mm_struct *mm)
+ 	if (IS_ERR(hp))
+ 		return PTR_ERR(hp);
+ 	mm->context.hp = hp;
++	/* the host has copied an empty process (um_mm_refused()) */
++	if (unlikely(READ_ONCE(oldmm->context.lost)))
++		mm->context.lost = true;
+ 	mm->context.at_mark = READ_ONCE(oldmm->context.at_mark);	/* it has what its parent has */
+ 	if (!READ_ONCE(oldmm->context.family)) {
+ 		int id = atomic_inc_return(&um_families);
+@@ -200,6 +204,8 @@ void um_switch_mm(struct mm_struct *next)
+ 		if (!um_hp_is_here(READ_ONCE(ctx->hp)) && unlikely(!um_mm_enter(next, fresh)))
+ 			goto out;
+ 		smp_mb();	/* the claim of the thread before the read of the range: um_tlb_flush_now() */
++		if (unlikely(READ_ONCE(ctx->hp->refused)))	/* a fork child that has kept what is not its own */
++			WRITE_ONCE(ctx->lost, true);
+ 		if (READ_ONCE(ctx->sync_tlb_range_to))
+ 			um_tlb_sync(next);
+ 	}
+@@ -283,6 +289,68 @@ static long um_evict(struct mm_struct *mm)
+ 	return n;
+ }
+ 
++/*
++ * A call that changes the mappings of the process of mm. At vm.max_map_count the host refuses what needs one mapping more, also an munmap()
++ * in the middle of one: the mappings of guest pages make room, and the call comes again. The caller holds the lock of um_tlb_sync()
++ * (um_map_begin()): without it um_evict() could unmap private memory that has just taken the place of a guest page that it has seen.
++ */
++long um_host_call_locked(struct mm_struct *mm, long nr, unsigned long a, unsigned long b, unsigned long c, unsigned long d,
++			 unsigned long e, unsigned long f)
++{
++	long ret = hsys(nr, a, b, c, d, e, f);
++
++	if (unlikely(ret == -ENOMEM) && um_evict(mm))
++		ret = hsys(nr, a, b, c, d, e, f);
++	return ret;
++}
++
++/* The same without the lock, which is taken when the host refuses only */
++long um_host_call(struct mm_struct *mm, long nr, unsigned long a, unsigned long b, unsigned long c, unsigned long d, unsigned long e,
++		  unsigned long f)
++{
++	long ret = hsys(nr, a, b, c, d, e, f);
++	unsigned long flags;
++
++	if (likely(ret != -ENOMEM))
++		return ret;
++	spin_lock_irqsave(&mm->context.sync_tlb_lock, flags);
++	ret = um_host_call_locked(mm, nr, a, b, c, d, e, f);
++	spin_unlock_irqrestore(&mm->context.sync_tlb_lock, flags);
++	return ret;
++}
++
++/*
++ * The host has refused to map [start, end). False: it does not take away what was there either. Else the first access is a fault, which
++ * tries again for its page. The lock is held, as above.
++ */
++bool um_make_hole(struct mm_struct *mm, unsigned long start, unsigned long end)
++{
++	return !um_host_call_locked(mm, __NR_munmap, start, end - start, 0, 0, 0, 0);
++}
++
++/*
++ * The host has refused a change for good, and what is mapped is not what the guest believes. So everything goes, which needs no split of a
++ * mapping, and the program ends (um_exit_work()). This CPU is in the process of mm, and does not hold the lock of um_tlb_sync(). A fault
++ * that fills a hole holds that, and looks at the mark: no page of zeros comes in the place of what is gone. Another thread can be in the
++ * middle of a write(), and would put it into a file. The unmap comes behind the lock, for it can take a second: a fault that has seen no mark
++ * has filled a true hole.
++ */
++void um_mm_refused(struct mm_struct *mm, long err)
++{
++	static DEFINE_RATELIMIT_STATE(limit, DEFAULT_RATELIMIT_INTERVAL, DEFAULT_RATELIMIT_BURST);
++	unsigned long flags;
++
++	spin_lock_irqsave(&mm->context.sync_tlb_lock, flags);
++	WRITE_ONCE(mm->context.lost, true);
++	um_seg_forget(um_this_vcpu()->ht->hp);
++	spin_unlock_irqrestore(&mm->context.sync_tlb_lock, flags);
++	um_unmap_user();
++	/* deferred: the caller can hold the lock of a run queue (um_switch_mm()) */
++	if (__ratelimit(&limit))
++		printk_deferred(KERN_ERR "um: %s[%d]: the host refuses a change of a mapping (%ld, vm.max_map_count?): the program ends\n",
++				current->comm, task_pid_nr(current), err);
++}
++
+ static void um_run_flush(struct um_run *r)
+ {
+ 	long ret;
+@@ -376,6 +444,7 @@ int um_tlb_sync(struct mm_struct *mm)
+ {
+ 	struct um_run r = { .mm = mm };
+ 	unsigned long addr, end, next, flags, top = TASK_SIZE;
++	long err;
+ 
+ 	spin_lock_irqsave(&mm->context.sync_tlb_lock, flags);
+ 	addr = mm->context.sync_tlb_range_from;
+@@ -422,19 +491,10 @@ int um_tlb_sync(struct mm_struct *mm)
+ 	mm->context.sync_tlb_range_to = 0;
+ out:
+ 	spin_unlock_irqrestore(&mm->context.sync_tlb_lock, flags);
+-	if (unlikely(r.err)) {
+-		/*
+-		 * The old page may still be mapped, and the caller frees it. So everything goes, which needs no split of a
+-		 * mapping, and the program ends (um_exit_work()).
+-		 */
+-		pr_err_ratelimited("um: %s[%d]: the host refuses a change of a mapping (%ld, vm.max_map_count?): the program ends\n",
+-				   current->comm, task_pid_nr(current), r.err);
+-		um_seg_lose(um_this_vcpu()->ht->hp);
+-		um_unmap_user();
+-		WRITE_ONCE(mm->context.lost, true);
+-		return r.err;
+-	}
+-	return 0;
++	err = r.err ?: READ_ONCE(um_this_vcpu()->ht->hp->refused);
++	if (unlikely(err))
++		um_mm_refused(mm, err);		/* the old page may still be mapped, and the caller frees it */
++	return err;
+ }
+ 
+ /*
+@@ -663,7 +723,7 @@ struct um_map_args {
+ 	unsigned long start, end, to;
+ 	int flags;
+ 	bool again;		/* the host said EAGAIN to a part of the range */
+-	int err;		/* um_vma_populate() */
++	int err;		/* um_vma_populate(), um_vma_protect(), um_vma_move() */
+ 	unsigned long hole;
+ };
+ 
+@@ -672,25 +732,34 @@ static void um_map_anon(void *p)
+ 	struct um_map_args *a = p;
+ 	unsigned long f = a->vma->vm_flags, len = a->end - a->start;
+ 	struct um_hproc *hp = um_this_vcpu()->ht->hp;
++	struct mm_struct *mm = a->vma->vm_mm;
+ 	unsigned long flags;
+-	long ret;
++	long ret, err = 0;
+ 
+-	um_map_begin(a->vma->vm_mm, &flags);
+-	if (!a->flags && !(f & (VM_HUGEPAGE | VM_NOHUGEPAGE | VM_WIPEONFORK))) {
+-		ret = um_seg_map(hp, a->start, a->end, UM_SEG_ANON, um_vma_prot(a->vma), 0, 0, 0, 0);
++	um_map_begin(mm, &flags);
++	if (!a->flags && !(f & (VM_HUGEPAGE | VM_NOHUGEPAGE | VM_WIPEONFORK)) &&
++	    likely(!um_seg_map(hp, a->start, a->end, UM_SEG_ANON, um_vma_prot(a->vma), 0, 0, 0, 0)))
++		goto out;
++	um_seg_lose(NULL, hp);
++	ret = um_host_call_locked(mm, __NR_mmap, a->start, len, um_vma_prot(a->vma),
++				  MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE | a->flags, -1, 0);
++	if (ret < 0 && ret > -4096) {
++		if (!um_make_hole(mm, a->start, a->end))
++			err = ret;
+ 		goto out;
+ 	}
+-	um_seg_lose(hp);
+-	ret = h_mmap(a->start, len, um_vma_prot(a->vma), MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE | a->flags, -1, 0);
+ 	if (f & VM_HUGEPAGE)
+ 		h_madvise(a->start, len, MADV_HUGEPAGE);
+ 	if (f & VM_NOHUGEPAGE)
+ 		h_madvise(a->start, len, MADV_NOHUGEPAGE);
+-	if (f & VM_WIPEONFORK)
++	if (f & VM_WIPEONFORK)		/* a child unmaps it anyway: um_child_keeps() */
+ 		h_madvise(a->start, len, MADV_WIPEONFORK);
+ out:
+ 	/* refused: what was there may still be mapped, and the marks say so */
+-	um_map_end(a->vma->vm_mm, a->start, ret < 0 && ret > -4096 ? a->start : a->end, flags);
++	um_map_end(mm, a->start, err ? a->start : a->end, flags);
++	if (unlikely(err))
++		um_mm_refused(mm, err);
++	um_seg_check(mm, hp);
+ }
+ 
+ struct um_visit {
+@@ -711,6 +780,7 @@ static void um_visit_fn(void *p)
+ 
+ static void um_protect_fn(void *p);
+ static void um_move_fn(void *p);
++static void um_unmap_fn(void *p);
+ 
+ static void um_in_mm(struct mm_struct *mm, void (*fn)(void *), void *arg)
+ {
+@@ -750,7 +820,7 @@ static void um_drop_kept_fn(void *p)
+ {
+ 	struct um_map_args *a = p;
+ 
+-	um_seg_drop_range(um_this_vcpu()->ht->hp, a->start, a->end);
++	um_seg_drop_range(a->vma->vm_mm, um_this_vcpu()->ht->hp, a->start, a->end);
+ }
+ 
+ /* A VMA has got the range [start, end) */
+@@ -772,10 +842,15 @@ void um_vma_map(struct vm_area_struct *vma, unsigned long start, unsigned long e
+ 		um_prefault(vma, start);
+ 		return;
+ 	}
+-	if (vma->vm_flags & VM_UMIMG)
+-		um_image_map(vma, start, end, false);
+-	else
++	if (vma->vm_flags & VM_UMIMG) {
++		/* an error: what lay there before (um_replace_at_once()) must go all the same. A fault tries again, and says so. */
++		if (unlikely(um_image_map(vma, start, end, false))) {
++			a.flags = 0;
++			um_in_mm(vma->vm_mm, um_unmap_fn, &a);
++		}
++	} else {
+ 		um_in_mm(vma->vm_mm, um_map_anon, &a);
++	}
+ 	/*
+ 	 * Guest pages in the range are hidden now (the arguments of a new program). At once: the kernel itself may
+ 	 * write there next, and would hit the fresh host page without a fault.
+@@ -813,7 +888,7 @@ static void um_unmap_fn(void *p)
+ {
+ 	struct um_map_args *a = p;
+ 
+-	um_seg_unmap(um_this_vcpu()->ht->hp, a->start, a->end, a->flags);
++	um_seg_unmap(a->vma->vm_mm, um_this_vcpu()->ht->hp, a->start, a->end, a->flags);
+ }
+ 
+ /* Is a program being loaded, or does it run? */
+@@ -826,12 +901,12 @@ static bool um_in_exec(void)
+ 
+ void um_vma_unmap(struct vm_area_struct *vma, unsigned long start, unsigned long end)
+ {
+-	struct um_map_args a = { .start = start, .end = end, .flags = um_in_exec() };
++	struct um_map_args a = { .vma = vma, .start = start, .end = end, .flags = um_in_exec() };
+ 	struct um_hproc *hp = vma->vm_mm->context.hp;
+ 
+ 	/* the loader has done its work when the program gives something back */
+ 	if (hp && READ_ONCE(hp->keeping) && !a.flags && um_hp_is_here(hp) && !vma->vm_mm->context.dead)
+-		um_seg_drop(hp);
++		um_seg_drop(vma->vm_mm, hp);
+ 	if (!um_vma_is_host(vma) || vma->vm_mm->context.dead || vma->vm_mm->context.exec)
+ 		return;
+ 	if (a.flags)	/* a loader: the list of kept mappings wants the range as a whole */
+@@ -852,23 +927,42 @@ bool um_replace_at_once(struct mm_struct *mm, unsigned long len)
+ 	return len <= SZ_4M || !hp || READ_ONCE(hp->keeping) || um_in_exec();
+ }
+ 
+-static void um_protect_run(void *p, unsigned long start, unsigned long end)
++static bool um_host_mapped(unsigned long page);
++
++/*
++ * Change the protection of one page. ENOMEM: there is no mapping, which is no fault, or the host refuses to split the one that is there.
++ */
++static long um_page_protect(struct mm_struct *mm, unsigned long page, int prot)
++{
++	long ret = h_mprotect(page, PAGE_SIZE, prot);
++
++	if (likely(ret != -ENOMEM))
++		return ret;
++	return um_host_mapped(page) ? um_host_call(mm, __NR_mprotect, page, PAGE_SIZE, prot, 0, 0, 0) : 0;
++}
++
++static void um_protect_run(struct um_map_args *a, unsigned long start, unsigned long end)
+ {
+-	struct um_map_args *a = p;
+-	int prot = um_vma_prot(a->vma);
+ 	unsigned long addr, next;
++	int prot = a->flags;
+ 
+-	if (h_mprotect(start, end - start, prot) != -ENOMEM)
++	if (a->err)
+ 		return;
+-	/* holes: parts of an image that this process has not touched yet */
++	a->err = h_mprotect(start, end - start, prot);
++	if (likely(a->err != -ENOMEM))
++		return;
++	/* holes: parts of an image that this process has not touched yet. Or no more mappings. */
+ 	for (addr = start; addr < end; addr = next) {
+ 		next = min(end, um_image_chunk_end(a->vma, addr));
+-		if (h_mprotect(addr, next - addr, prot) == -ENOMEM && next - addr > PAGE_SIZE) {
++		a->err = h_mprotect(addr, next - addr, prot);
++		if (a->err == -ENOMEM) {
+ 			unsigned long q;
+ 
+-			for (q = addr; q < next; q += PAGE_SIZE)
+-				h_mprotect(q, PAGE_SIZE, prot);
++			for (a->err = 0, q = addr; q < next && !a->err; q += PAGE_SIZE)
++				a->err = um_page_protect(a->vma->vm_mm, q, prot);
+ 		}
++		if (unlikely(a->err))
++			return;
+ 	}
+ }
+ 
+@@ -878,7 +972,7 @@ static void um_protect_fn(void *p)
+ 	struct mm_struct *mm = a->vma->vm_mm;
+ 	unsigned long addr, next, from = a->start;
+ 
+-	um_seg_protect(um_this_vcpu()->ht->hp, a->start, a->end, um_vma_prot(a->vma));
++	um_seg_protect(mm, um_this_vcpu()->ht->hp, a->start, a->end, a->flags);
+ 	if (!a->vma->anon_vma) {
+ 		um_protect_run(a, a->start, a->end);
+ 		return;
+@@ -917,14 +1011,43 @@ static void um_protect_fn(void *p)
+ 		um_protect_run(a, from, a->end);
+ }
+ 
+-/* The flags of the VMA have changed in [start, end) */
+-void um_vma_protect(struct vm_area_struct *vma, unsigned long start, unsigned long end)
++static void um_protect_lost_fn(void *p)
++{
++	struct um_map_args *a = p;
++
++	um_mm_refused(a->vma->vm_mm, a->err);
++}
++
++/*
++ * The flags of the VMA are about to become newflags in [start, end), and the host comes first: at vm.max_map_count it refuses to split a
++ * mapping, and then mprotect() fails as on any machine. Without that the program would believe in a protection that is not there. The mmap
++ * lock is held for writing, and the VMA is locked: no fault looks at it now.
++ */
++int um_vma_protect(struct vm_area_struct *vma, unsigned long start, unsigned long end, unsigned long newflags)
+ {
+ 	struct um_map_args a = { .vma = vma, .start = start, .end = end };
++	int err;
+ 
+ 	if (!um_vma_is_host(vma) || vma->vm_mm->context.exec)
+-		return;
++		return 0;
++	a.flags = (newflags & VM_READ ? PROT_READ : 0) | (newflags & VM_WRITE ? PROT_WRITE : 0) | (newflags & VM_EXEC ? PROT_EXEC : 0);
+ 	um_in_mm(vma->vm_mm, um_protect_fn, &a);
++	err = a.err;
++	if (likely(!err))
++		return 0;
++	a.err = 0;
++	a.flags = um_vma_prot(vma);	/* a part may have changed: back */
++	um_in_mm(vma->vm_mm, um_protect_fn, &a);
++	if (a.err)
++		um_in_mm(vma->vm_mm, um_protect_lost_fn, &a);
++	return err;
++}
++
++/* The flags of the VMA have changed in [start, end) */
++void um_vma_protected(struct vm_area_struct *vma, unsigned long start, unsigned long end)
++{
++	if (!um_vma_is_host(vma) || vma->vm_mm->context.exec)
++		return;
+ 	if ((vma->vm_flags & (VM_WRITE | VM_UMIMG | VM_UMFILE)) == (VM_WRITE | VM_UMIMG)) {
+ 		mutex_lock(&vma->vm_mm->context.map_lock);
+ 		um_debug_sites(vma->vm_mm, vma, start, NULL, end - start, UM_DEBUG_PROTECT);
+@@ -934,8 +1057,6 @@ void um_vma_protect(struct vm_area_struct *vma, unsigned long start, unsigned lo
+ 		um_tlb_flush_now(vma->vm_mm);
+ }
+ 
+-static bool um_host_mapped(unsigned long page);
+-
+ /*
+  * How much of the range has moved, holes counted. Less than LEN: the host has refused to move a page that is there, for example because the process
+  * has as many mappings as it may have. A page of the guest may stay: its entry brings it to the new address. A move over several mappings of the host can
+@@ -944,6 +1065,7 @@ static bool um_host_mapped(unsigned long page);
+ static unsigned long um_move_run(struct mm_struct *mm, unsigned long from, unsigned long to, unsigned long len)
+ {
+ 	unsigned long done = 0;
++	bool room = true;
+ 
+ 	while (done < len) {
+ 		unsigned long n = len - done;
+@@ -952,6 +1074,11 @@ static unsigned long um_move_run(struct mm_struct *mm, unsigned long from, unsig
+ 		/* one host mapping at a time: look for its length by halves */
+ 		for (;;) {
+ 			ret = hsys(__NR_mremap, from + done, n, n, MREMAP_MAYMOVE | MREMAP_FIXED, to + done, 0);
++			if (unlikely(ret == -ENOMEM) && room) {
++				room = false;		/* once: um_evict() looks at each page */
++				if (um_evict(mm))
++					continue;
++			}
+ 			if (ret == (long)(to + done) || n == PAGE_SIZE)
+ 				break;
+ 			n = PAGE_ALIGN(n / 2);
+@@ -967,8 +1094,10 @@ static unsigned long um_move_run(struct mm_struct *mm, unsigned long from, unsig
+ static void um_unmap_moved(void *p, unsigned long addr)
+ {
+ 	struct um_map_args *a = p;
++	long ret = um_host_call_locked(a->vma->vm_mm, __NR_munmap, addr - a->start + a->to, PAGE_SIZE, 0, 0, 0, 0);
+ 
+-	h_munmap(addr - a->start + a->to, PAGE_SIZE);
++	if (unlikely(ret))
++		a->err = ret;
+ }
+ 
+ static void um_move_fn(void *p)
+@@ -976,7 +1105,7 @@ static void um_move_fn(void *p)
+ 	struct um_map_args *a = p;
+ 	unsigned long flags, done;
+ 
+-	um_seg_lose(um_this_vcpu()->ht->hp);
++	um_seg_lose(a->vma->vm_mm, um_this_vcpu()->ht->hp);
+ 	um_map_begin(a->vma->vm_mm, &flags);
+ 	done = um_move_run(a->vma->vm_mm, a->start, a->to, a->end - a->start);
+ 	/*
+@@ -986,6 +1115,8 @@ static void um_move_fn(void *p)
+ 	if (a->vma->anon_vma)
+ 		um_each_guest_page(a->vma->vm_mm, a->start, a->start + done, um_unmap_moved, a);
+ 	um_map_end(a->vma->vm_mm, a->to, a->to + done, flags);
++	if (unlikely(a->err))
++		um_mm_refused(a->vma->vm_mm, a->err);
+ 	a->end = a->start + done;
+ }
+ 
+@@ -1029,7 +1160,7 @@ static void um_advise_fn(void *p)
+ 	struct um_map_args *a = p;
+ 
+ 	if (a->flags == MADV_HUGEPAGE || a->flags == MADV_NOHUGEPAGE || a->flags == MADV_WIPEONFORK || a->flags == MADV_KEEPONFORK)
+-		um_seg_lose(um_this_vcpu()->ht->hp);
++		um_seg_lose(a->vma->vm_mm, um_this_vcpu()->ht->hp);
+ 	if (h_madvise(a->start, a->end - a->start, a->flags) == -EAGAIN)
+ 		a->again = true;
+ }
+@@ -1142,7 +1273,7 @@ void um_exec_stack(struct vm_area_struct *vma)
+ 		struct um_map_args a = { .vma = vma, .start = vma->vm_start, .end = vma->vm_end };
+ 
+ 		/* as far down as the stack may grow; programs and libraries are below that */
+-		um_seg_drop_range(mm->context.hp, vma->vm_start - clamp(rlimit(RLIMIT_STACK), SZ_8M, SZ_1G), vma->vm_start);
++		um_seg_drop_range(mm, mm->context.hp, vma->vm_start - clamp(rlimit(RLIMIT_STACK), SZ_8M, SZ_1G), vma->vm_start);
+ 		um_in_mm(mm, um_map_anon, &a);
+ 	}
+ 	for (addr = max(vma->vm_start, mm->arg_start & PAGE_MASK); addr < vma->vm_end; addr += PAGE_SIZE) {
+@@ -1340,9 +1471,8 @@ bool um_fault_host_vma(struct mm_struct *mm, struct vm_area_struct *vma, unsigne
+ 			t->fault_count = 0;
+ 		} else if (++t->fault_count > 8) {
+ 			/* mapped, allowed, and it faults: the protection of the host mapping is wrong */
+-			um_seg_lose(mm->context.hp);
+-			h_mprotect(page, PAGE_SIZE, um_vma_prot(vma));
+-			if (t->fault_count > 64)
++			um_seg_lose(mm, mm->context.hp);
++			if (um_page_protect(mm, page, um_vma_prot(vma)) || t->fault_count > 64)
+ 				*err = -EFAULT;
+ 		}
+ 	} else if (vma->vm_flags & VM_UMIMG) {
+@@ -1350,10 +1480,14 @@ bool um_fault_host_vma(struct mm_struct *mm, struct vm_area_struct *vma, unsigne
+ 	} else {
+ 		/* a hole for sure, whatever the list of kept mappings says: not um_map_anon() */
+ 		um_map_begin(mm, &flags);
+-		if (h_mmap(page, PAGE_SIZE, um_vma_prot(vma), MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0) != page)
++		if (unlikely(READ_ONCE(mm->context.lost)))
++			*err = -EFAULT;		/* no hole: um_mm_refused() */
++		else if (um_host_call_locked(mm, __NR_mmap, page, PAGE_SIZE, um_vma_prot(vma), MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE,
++					-1, 0) != page)
+ 			*err = -ENOMEM;		/* vm.max_map_count: else it would fault for ever */
+ 		um_seg_note(mm->context.hp, page, page + PAGE_SIZE, UM_SEG_ANON, um_vma_prot(vma), 0, 0);
+ 		um_map_end(mm, page, page + PAGE_SIZE, flags);
++		um_seg_check(mm, mm->context.hp);
+ 	}
+ 	mutex_unlock(&mm->context.map_lock);
+ 	return true;
+@@ -1383,10 +1517,12 @@ void um_test_look(void)
+ /* ---- host memory that the guest kernel needs as a page ---- */
+ 
+ struct um_copy_args {
++	struct mm_struct *mm;
+ 	unsigned long addr;
+ 	void *buf;
+ 	unsigned long len, left;
+ 	int prot, write;
++	long err;		/* the host refuses to keep writers out */
+ };
+ 
+ unsigned long um_copy_user(void *to, const void *from, unsigned long n);
+@@ -1396,16 +1532,21 @@ static void um_copy_fn(void *p)
+ 	struct um_copy_args *a = p;
+ 	unsigned long page = a->addr & PAGE_MASK;
+ 
+-	um_seg_lose(um_this_vcpu()->ht->hp);
++	um_seg_lose(a->mm, um_this_vcpu()->ht->hp);
+ 	if (a->write) {
+-		h_mprotect(page, PAGE_SIZE, PROT_READ | PROT_WRITE);
++		um_page_protect(a->mm, page, PROT_READ | PROT_WRITE);
+ 		pagefault_disable();
+ 		a->left = um_copy_user((void *)a->addr, a->buf, a->len);
+ 		pagefault_enable();
+-		h_mprotect(page, PAGE_SIZE, a->prot);
++		/* the page can have become one mapping with its neighbours: then the way back needs room too */
++		a->err = um_page_protect(a->mm, page, a->prot);
++		if (unlikely(a->err))
++			um_mm_refused(a->mm, a->err);
+ 	} else {
+ 		/* writers wait in um_fault_host_vma() from here until the guest page is mapped */
+-		h_mprotect(page, PAGE_SIZE, PROT_READ);
++		a->err = um_page_protect(a->mm, page, PROT_READ);
++		if (unlikely(a->err))
++			return;
+ 		pagefault_disable();
+ 		a->left = um_copy_user(a->buf, (void *)a->addr, a->len);
+ 		pagefault_enable();
+@@ -1425,7 +1566,7 @@ static void um_unprotect_fn(void *p)
+ {
+ 	struct um_copy_args *a = p;
+ 
+-	h_mprotect(a->addr & PAGE_MASK, PAGE_SIZE, a->prot);
++	um_page_protect(a->mm, a->addr & PAGE_MASK, a->prot);
+ }
+ 
+ /*
+@@ -1434,7 +1575,7 @@ static void um_unprotect_fn(void *p)
+  */
+ static void um_write_site(struct mm_struct *mm, struct vm_area_struct *vma, unsigned long addr, const u8 *bytes, int n)
+ {
+-	struct um_copy_args a = { .write = 1, .prot = um_vma_prot(vma) };
++	struct um_copy_args a = { .mm = mm, .write = 1, .prot = um_vma_prot(vma) };
+ 	int off = addr & 7;
+ 	u8 b[8], cc = 0xcc;
+ 
+@@ -1499,7 +1640,7 @@ static void um_debug_sites(struct mm_struct *mm, struct vm_area_struct *vma, uns
+ 	if (vma->vm_flags & VM_UMFILE)
+ 		goto out;
+ 	for (i = 0; um_site_bytes(img, i, &pos, &n, now, was); i++) {
+-		struct um_copy_args a = { .addr = vma->vm_start + (pos - ((u64)vma->vm_pgoff << PAGE_SHIFT)), .buf = has, .len = n, .left = n };
++		struct um_copy_args a = { .mm = mm, .addr = vma->vm_start + (pos - ((u64)vma->vm_pgoff << PAGE_SHIFT)), .buf = has, .len = n, .left = n };
+ 
+ 		if (!n || pos + n <= from || pos >= to)
+ 			continue;
+@@ -1526,7 +1667,7 @@ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
+ 	struct vm_area_struct *vma = vmf->vma;
+ 	struct mm_struct *mm = vma->vm_mm;
+ 	unsigned long addr = vmf->address & PAGE_MASK;
+-	struct um_copy_args a = { .addr = addr, .len = PAGE_SIZE, .left = PAGE_SIZE, .prot = um_vma_prot(vma) };
++	struct um_copy_args a = { .mm = mm, .addr = addr, .len = PAGE_SIZE, .left = PAGE_SIZE, .prot = um_vma_prot(vma) };
+ 	struct folio *folio;
+ 	vm_fault_t ret;
+ 	pte_t entry;
+@@ -1560,6 +1701,11 @@ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
+ 		if (vma->vm_flags & VM_EXEC)	/* first the word, then the copy */
+ 			um_debug_sites(mm, vma, addr, NULL, PAGE_SIZE, UM_DEBUG_WRITE);
+ 		um_in_mm(mm, um_copy_fn, &a);
++		/* a write of another thread could be lost, and the page would have no place. Or the memory is gone, and is no hole. */
++		if (unlikely(a.err || READ_ONCE(mm->context.lost))) {
++			ret = VM_FAULT_SIGBUS;
++			goto unlock;
++		}
+ 		if (a.left && (vma->vm_flags & VM_UMIMG)) {
+ 			/* a part of the image that the process has not touched */
+ 			if (um_image_read(vma, addr, a.buf)) {
+@@ -1609,7 +1755,7 @@ unlock:
+ /* ptrace and /proc/PID/mem on host memory: no page is taken over. Returns what was copied, 0 for "use the pages". */
+ int um_access_host(struct mm_struct *mm, struct vm_area_struct *vma, unsigned long addr, void *buf, int len, int write)
+ {
+-	struct um_copy_args a = { .addr = addr, .buf = buf, .write = write, .prot = um_vma_prot(vma) };
++	struct um_copy_args a = { .mm = mm, .addr = addr, .buf = buf, .write = write, .prot = um_vma_prot(vma) };
+ 	int done = 0;
+ 
+ 	if (!um_vma_is_host(vma) || !mm->context.hp)
+diff --git a/arch/um/inproc/trap.c b/arch/um/inproc/trap.c
+index 95b0b1f..475810a 100644
+--- a/arch/um/inproc/trap.c
++++ b/arch/um/inproc/trap.c
+@@ -228,14 +228,14 @@ static noinline void um_drop_late(struct mm_struct *mm)
+ 
+ 	if (time_before(jiffies, hp->started + msecs_to_jiffies(30)) || !mmap_read_trylock(mm))
+ 		return;
+-	um_seg_drop(hp);
++	um_seg_drop(mm, hp);
+ 	mmap_read_unlock(mm);
+ }
+ 
+ /* The private memory of the program is gone: its process was ended from outside (um_rescue() in host.c) */
+ static void __noreturn um_end_lost(void)
+ {
+-	pr_warn("%s[%d]: its host process was ended from outside (the console of the guest says how): killed\n", current->comm, task_pid_nr(current));
++	pr_warn("%s[%d]: its private memory is lost (a line of the kernel before this one or on the console of the guest says why): killed\n", current->comm, task_pid_nr(current));
+ 	/* nothing of it is there to be written to */
+ 	current->clear_child_tid = NULL;
+ #ifdef CONFIG_FUTEX
+diff --git a/arch/um/inproc/turn.c b/arch/um/inproc/turn.c
+index 25703f9..8780360 100644
+--- a/arch/um/inproc/turn.c
++++ b/arch/um/inproc/turn.c
+@@ -114,6 +114,10 @@ static void um_wait_turn(struct mm_struct *mm)
+ 		here = um_hp_is_here(READ_ONCE(mm->context.hp)) || um_mm_enter(mm, false);
+ 		if (here) {
+ 			smp_mb();	/* as in um_switch_mm() */
++			if (unlikely(READ_ONCE(mm->context.hp->refused))) {
++				WRITE_ONCE(mm->context.lost, true);
++				set_thread_flag(TIF_NOTIFY_RESUME);	/* it ends in um_exit_work() */
++			}
+ 			if (READ_ONCE(mm->context.sync_tlb_range_to))
+ 				um_tlb_sync(mm);
+ 			current->thread.turn = false;	/* before an interrupt can ask this CPU to leave */
+diff --git a/mm/mprotect.c b/mm/mprotect.c
+index b8e06fe..6de04b0 100644
+--- a/mm/mprotect.c
++++ b/mm/mprotect.c
+@@ -771,6 +771,9 @@ mprotect_fixup(struct vma_iterator *vmi, struct mmu_gather *tlb,
+ 	long nrpages = (end - start) >> PAGE_SHIFT;
+ 	unsigned int mm_cp_flags = 0;
+ 	unsigned long charged = 0;
++#ifdef CONFIG_UML_INPROC
++	struct vm_area_struct *old_vma;
++#endif
+ 	int error;
+ 
+ 	if (vma_is_sealed(vma))
+@@ -824,9 +827,20 @@ mprotect_fixup(struct vma_iterator *vmi, struct mmu_gather *tlb,
+ 		vma_flags_clear(&new_vma_flags, VMA_ACCOUNT_BIT);
+ 	}
+ 
++#ifdef CONFIG_UML_INPROC
++	/* before the VMA changes or merges: the host can refuse */
++	old_vma = vma;
++	vma_start_write(vma);
++	error = um_vma_protect(vma, start, end, newflags);
++	if (error)
++		goto fail;
++#endif
+ 	vma = vma_modify_flags(vmi, *pprev, vma, start, end, &new_vma_flags);
+ 	if (IS_ERR(vma)) {
+ 		error = PTR_ERR(vma);
++#ifdef CONFIG_UML_INPROC
++		um_vma_protect(old_vma, start, end, vma_flags_to_legacy(old_vma_flags));
++#endif
+ 		goto fail;
+ 	}
+ 
+@@ -844,7 +858,7 @@ mprotect_fixup(struct vma_iterator *vmi, struct mmu_gather *tlb,
+ 
+ 	change_protection(tlb, vma, start, end, mm_cp_flags);
+ #ifdef CONFIG_UML_INPROC
+-	um_vma_protect(vma, start, end);
++	um_vma_protected(vma, start, end);
+ #endif
+ 
+ 	if (vma_flags_test(&old_vma_flags, VMA_ACCOUNT_BIT) &&

@@ -1533,12 +1533,12 @@ fault of this kernel that lost memory or ended the machine:
 | `bigrange` | `MAP_POPULATE`, `mlock()`, `MADV_DONTNEED` and `munmap()` of 384 MiB, and `mmap(MAP_FIXED)` over that much in use, do not hold up the two CPUs (patches `inproc/0130` and `0149`) |
 | `populate` | the host fills the pages of `MADV_POPULATE_WRITE`; `mlock()` of memory with no access is an error, and `MLOCK_ONFAULT` fills nothing (patches `inproc/0133` and `0146`) |
 | `swapwin` | a page of a program file on its way to the swap never shows the bytes of the file (patches `inproc/0129` and `0145`; `um.test_unmap_us=` holds reclaim for this check) |
+| `stale5` | the host process is at `vm.max_map_count`, and the host refuses to split a mapping: a file never shows old private memory of the program, `mprotect()` and the memory agree, and a program whose old memory cannot go ends with a line (patch `inproc/0170`, GitHub #84). It needs a host with at most 80,000 |
 | `gsinsn` | system calls work after `mov $0, %gs` and after `wrgsbase` with an address that is not mapped (patch `inproc/0148`) |
 | `turns` | the host makes no more threads and processes, all the time or each 20 ms anew: each thread of 12 programs with 8 threads goes on, `fork()` and `exec` fail with an error, and who spins for the owner of a mutex does not keep the thread that this owner needs (T-099, T-209, patches `inproc/0150` to `0152`) |
 | no process left | the host makes no more processes and ends those of the guest: exit code 15, and the last line names the limit (patches `inproc/0139` and `0147`) |
 | `badbuf` | 17 system calls with a buffer that ends at a page with no access: each one returns, with all bytes up to the bad one or with EFAULT, as Linux on x86 does (T-272, patch `inproc/0154`) |
 | `moveback` | when `mremap()` finds no memory for a page table, the private memory of the program is at its old address again (T-167, patch `inproc/0153`). When the host refuses to move memory (its limit of mappings), `mremap()` fails and all bytes stay (patch `inproc/0158`) |
-| `smaps` | `smaps` and `smaps_rollup` agree with `status` to 5 %, for a program with 50 MB of its own and for its child (T-333, patch `inproc/0168`) |
 | `oddflags` | 8 programs that set the alignment check flag, the direction flag or NT, with faults, calls and forks: the machine goes on (T-181, patch `inproc/0120`) |
 | `stacks` | root can read the kernel stack of another process, and SysRq-T lists all tasks |
 | `ubd.dirty` | the kernel writes the map of the changed parts of its disk, which `vm-state` needs (patch `0049`). After a growth its line still names the first process (`grow.sh`, patch `inproc/0125`) |

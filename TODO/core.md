@@ -14530,8 +14530,8 @@ of podos had it.
 **Category:** defect
 **Milestone:** M1
 **Priority:** P2
-**Effort:** S
-**Status:** done
+**Effort:** M
+**Status:** open
 
 ## Problem
 
@@ -14541,29 +14541,28 @@ and 436 kB as the sum of `Rss` in `smaps` and in `smaps_rollup`. Programs that m
 
 ## Premise
 
-Seen by the consumer and by the operator on kernels of 2026-12-24 and 2026-12-25 (`uml-inproc`). `uml-smp`
-was not looked at. The cause is not known.
+Seen by the consumer and by the operator on kernels of 2026-12-24 and 2026-12-25 (`uml-inproc`). The cause: `smaps`
+walks the page tables of the guest, and private memory has no entry there. `uml-smp` does not have the fault: its
+pages are pages of the guest.
 
 ## Approach
 
-1. Compare `smaps`, `smaps_rollup`, `pagemap` and `status` on `uml-inproc`, `uml-smp` and `native-x86_64`.
-2. Read what `smaps_pte_range()` gets for a private page there (`vm_normal_page()`, a special PTE, a lock).
+1. Take the patch and the check `smaps` back from commit `984a87f8`. It asks the host for these ranges
+   (`/proc/self/pagemap` in the process of the program).
+2. Repair what a reader found in it on 2026-12-31. It was in no release:
+   * It waits for the lock of a page table with interrupts off. A CPU that has this lock and asks the program for a
+     flush, on a host that makes no more threads, then waits for ever.
+   * It looks at each 2 MiB of an area, also where nothing is mapped, and no signal ends it. By its own numbers 1 TiB
+     takes 12 s, and the shadow of a sanitizer some minutes. The host can name the parts that are there
+     (`PAGEMAP_SCAN`).
+   * It counts the page of zeros of the host as memory of the program.
+3. Let a reader look at it again.
 
 ## Prove
 
 ```sh
 kernels/linux/build.sh uml-inproc boot   # a program with 50 MB: smaps and status agree to 5 %
 ```
-
-## Done
-
-2026-12-26, patch `inproc/0168`. The cause: `smaps` walks the page tables of the guest, and private memory has no entry
-there. The kernel now asks the host for these ranges (`/proc/self/pagemap` in the process of the program). A
-program with 55,348 kB in `RssAnon` had 3,200 kB in `smaps`, and has 55,332 now. It costs 4.5 ms for 400 MiB. The
-check `smaps` of `check-inproc.sh` is red without it. `uml-smp` never had this: its pages are pages of the guest.
-
-`VmRSS` leaves out the pages of a file that is mapped with `MAP_PRIVATE` and only read; `smaps` counts them. A page that
-several programs share counts as half in `Pss`: the host does not tell with how many it is shared.
 
 # T-334: uml-inproc: the watcher does not see each wait for a claim of a stopped process
 
@@ -14838,4 +14837,74 @@ git fetch origin wip/drafts-20261226 && git archive FETCH_HEAD drafts/soak | tar
 
 ```sh
 vm/soak/soak.sh KERNEL PASST DISK.zst 20 && sleep 1200 && vm/soak/result.sh   # RESULT: no fault
+```
+
+# T-341: uml-inproc: at vm.max_map_count a refused munmap() is dropped, and a mapped file shows old private memory (GitHub #84)
+
+**Source:** GitHub #84, 2026-12-26
+**Category:** defect
+**Milestone:** M1
+**Priority:** P0
+**Effort:** M
+**Status:** open
+
+## Problem
+
+A program in a `uml-inproc` guest can read its own old private memory in place of a file that it has mapped.
+There is no error. The wrong pages stay until the file is unmapped. The file on the disk is right.
+
+## Premise
+
+The host process of a program can have `vm.max_map_count` mappings (65,530). At that number the host answers
+ENOMEM to an `munmap()` in the middle of a mapping, and `um_seg_unmap()` dropped the answer. The guest believed that
+the memory was gone. A file that is mapped there next comes in by faults, and where the old memory lay there was no fault.
+
+`mprotect()` had the same fault: 198 of 198 calls at the limit reported success and changed nothing.
+
+## Approach
+
+1. Look at each host call that changes a mapping. No answer is dropped.
+2. When the host refuses, the mappings of guest pages make room (`um_evict()`), and the call comes again.
+3. When nothing can make room, the call of the program fails, or the program ends with a line in the log.
+4. The check `stale5` shows the fault on the old kernel.
+
+## Prove
+
+```sh
+kernels/linux/build.sh uml-inproc all   # the check stale5: no wrong page, in six cases
+```
+
+# T-342: passt: what a reader found in the patches 0017 and 0018
+
+**Source:** a reader of the release after `vm-20261226-54e6f35`, 2026-12-31
+**Category:** defect
+**Milestone:** M1
+**Priority:** P3
+**Effort:** S
+**Status:** open
+
+## Problem
+
+1. `0017`: each old segment of a guest that comes in one batch uses one try of the SYN. With the usual limit of 7, the
+   eighth resets the new connection. Without the patch the first one did.
+2. `0017`: the second SYN counts as one that a timer has sent. So the first time to wait for an answer after the
+   handshake is 3 s and not 1 s.
+3. `0018`: with a link-local address in `-a`, or with no `-g`, passt does not know the link-local address of the
+   guest before the guest has sent something. A connection from `::1` of the host then goes to `::`.
+
+## Premise
+
+Read in the code, not shown by a test. None of them is worse than passt without the two patches.
+
+## Approach
+
+1. At most one SYN and one try for a batch. The other old segments get the reset only.
+2. Do not mark the immediate SYN as a repeated one.
+3. For a link-local `-a`, set the address and the link-local address of the guest.
+4. A case of `vm/passt/check.py` for each of the three.
+
+## Prove
+
+```sh
+vm/passt/check.py   # the three cases: red without the repair, green with it
 ```

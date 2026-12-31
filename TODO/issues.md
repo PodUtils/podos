@@ -71,6 +71,7 @@ Each GitHub issue of `PodUtils/podos`, mapped to its record entries.
 | #80 | report | Linux 7.4, QEMU 11.2.0 and unkernel are out: which patches of podos they have, and which need a rebase | closed (`podos-20261225-013ed82`) | T-224 |
 | #82 | coord | COORD-018: uml-inproc no longer writes past a syscall instruction (to podnet) | open (answers `PodUtils/podnet#1029`) | T-127, T-128 |
 | #83 | coord | COORD-019: podvm owns the launcher of a VM that is an ordinary process; podos gives it one contract (to podvm) | open | T-201 |
+| #84 | report | uml-inproc: a mapped file can show old private memory instead of the file, with no error: a refused munmap() at the host's vm.max_map_count is dropped | open | T-341 |
 
 #49 to #62, #70, #71 and #81 are pull requests: #49 (T-090), #51 (the clock check of the
 boot check), #52, #59 and #61 (T-088), #53 (T-066), #54 (T-068), #55 (T-089),
