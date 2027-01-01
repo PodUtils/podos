@@ -16,11 +16,12 @@ kernel, passt and the disk of the VM release. Go on with other work when the own
 | `vm-20270101-08e22e9` | `08e22e9f` | 53072422458, 53080247385 |
 
 The VM release has the disk of `vm-20261226-54e6f35`, byte for byte (`image_run`, T-101), a new kernel and a new passt.
-Its kernel ran in a guest that ToolKit had made. The long load test (T-340) did not run for it.
+Its kernel ran for 6.4 hours under load in a guest that ToolKit had made: no wrong page (T-341). The scripts of T-340
+did not run for it.
 
 **The podos release `podos-20261226-54e6f35` still has a `uml-inproc-linux` with the fault of GitHub #84.** Take the kernel from
 the VM release. `uml-smp` holds private memory another way
-(patch `0027`), and nobody has run the example of the issue on it. `docs/changes.md` lists what else a consumer of the next podos release sees.
+(patch `0027`): the example of the issue ran on it for 6.4 hours with no wrong page (T-341). `docs/changes.md` lists what else a consumer of the next podos release sees.
 
 These parts are on `main`, and in no podos release:
 

@@ -14896,6 +14896,15 @@ The first repair (2a28ddde) ended `rustc`: it holds more than 61,000 areas of pr
 after that. Speed, 25 boots of each kernel in turns: 0.96 to 1.01 of the time for each call that changed. With `MemoryHigh=1T`,
 the way around, the same step of `rustc` took 86 min.
 
+Load test, 2027-01-01, 03:19Z to 09:45Z (6.4 hours). Each round of the example compares 96,000 mapped pages with a normal read.
+No page was wrong, and no part failed:
+
+| Kernel | Load | Rounds of the example |
+| --- | --- | --- |
+| `uml-inproc` of this release, guest made by ToolKit 0.2.4 | beside it 383 builds, 129 transfers of 431 MB through the router, 16,436 passes over 21.8 GB of memory | 3,807 |
+| `uml-smp` of `podos-20261226-54e6f35`, 1 processor | the example only | 5,724 |
+| `uml-smp` of `podos-20261226-54e6f35`, 4 processors | the example only | 4,526 |
+
 What stays: a program can still end when the kernel has taken over very many single pages of its private memory (`O_DIRECT`,
 shared futexes), for each splits a mapping at the host and is not counted. It ends with a line, and sees no wrong data.
 
