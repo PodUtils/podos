@@ -4,29 +4,35 @@ This page gives a fresh session what it needs to start work on `podos` at once. 
 earlier session: all that is left to do is in this repository, its branches `wip/` and its GitHub issues.
 Read "What a cloud session can do" in `docs/hosted-sessions.md` when you have no other machine.
 
-## State on 2026-12-26
+## State on 2027-01-01
 
-**The owner stopped the work after the two releases of this day. Nothing runs, no pull request is open, and
-no step is half done on `main`.** Go on when the owner asks for it.
+**The owner stopped the work on 2026-12-26. On 2026-12-31 he allowed one part: what ToolKit uses. That was T-341
+(GitHub #84), and it is out. Nothing runs, and no step is half done on `main`.** ToolKit starts its guests with the
+kernel, passt and the disk of the VM release. Go on with other work when the owner asks for it.
 
 | Release | Commit | Run that built it, and that published it |
 | --- | --- | --- |
 | `podos-20261226-54e6f35` (the latest) | `54e6f358` | 51893120512, 51912903649 |
-| `vm-20261226-54e6f35` | `54e6f358` | 51893123737, 51902464523 |
+| `vm-20270101-08e22e9` | `08e22e9f` | 53072422458, 53080247385 |
 
-Both were checked from outside: each file, and the signature. The VM release ran for 2.5 hours under the
-load test: 8,886 transfers with 401 GB and no wrong byte. More than ten guests of consumers run it. The
-two release pages on GitHub say what a consumer must change, and which faults are known.
+The VM release has the disk of `vm-20261226-54e6f35`, byte for byte (`image_run`, T-101), a new kernel and a new passt.
+Its kernel ran in a guest that ToolKit had made. The long load test (T-340) did not run for it.
 
-`main` has more than the releases. `docs/changes.md` lists what of it a consumer sees. The next release needs the
-steps of `docs/maintenance.md`, "The way of a release, step by step". These parts are on `main` and in no release.
-A second reader has not read them:
+**The podos release `podos-20261226-54e6f35` still has a `uml-inproc-linux` with the fault of GitHub #84.** Take the kernel from
+the VM release. `uml-smp` holds private memory another way
+(patch `0027`), and nobody has run the example of the issue on it. `docs/changes.md` lists what else a consumer of the next podos release sees.
 
-| Part | Test that ran |
+These parts are on `main`, and in no podos release:
+
+| Part | State |
 | --- | --- |
-| `inproc/0168`: `smaps` counts private memory (T-333) | the check `smaps`: red without it, green with it. Not the whole boot check |
-| passt `0017`, `0018` (T-332) | `vm/passt/check.py`, whole, with IPv4 and IPv6 |
+| `inproc/0170` (T-341) | in the VM release; two readers, the check `stale5` |
+| passt `0017`, `0018` (T-332) | in the VM release; a reader found three small things (T-342) |
 | `pvm-74/0054` to `0057` (T-116) | the nested check of `kernels.yml` (run 51898568556) passes with them. No test shows the four faults |
+
+The branch `wip/integrate-20261229` is of 2026-12-29 and holds the work of another session on hostfs, passt, the guard, `uml-smp` and
+`pvm-host`. Its runs are red: its patch 0185 does not apply after 0184. Its patches 0170 and 0171 are an earlier repair of GitHub #84:
+do not take them. `inproc/0170` replaces them (T-341 says why).
 
 | Part | State |
 | --- | --- |
@@ -59,7 +65,7 @@ The work order is in `TODO/PROGRESS.md`, and only there. When the owner says "go
 1. Read #25 (the list of all), then #2, `PodUtils/podvm#717`, #3 and #44 for new asks. "Work order" says which of
    them come first.
 2. Take the entries from the top. T-336 is the first: each of its lines names a place in the code.
-3. Before the next release, settle T-339 (call C10 in `docs/decisions.md`): find the cause of the lost connection,
+3. Before the next podos release, settle T-339 (call C10 in `docs/decisions.md`): find the cause of the lost connection,
    or take the change out that brought it.
 
 ## How to work here

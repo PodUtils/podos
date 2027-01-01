@@ -7991,7 +7991,7 @@ snapshot server hung for 55 min, then answered 503.
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -8018,8 +8018,7 @@ same `vm/image/` make the same image (`bdccf9f8...` in all candidates of
    now.
    Done: `vm/earlier-image.sh`. On `main` it takes only a run of `main`.
    Shown by run 51644729360 with the image of run 51639500548 (2026-12-24): the job
-   `image` takes it in 14 s, and it boots with `uml-smp`. Not shown: the line in the
-   release notes, because the job `assets` waits for `uml-inproc` on 7.4.
+   `image` takes it in 14 s, and it boots with `uml-smp`.
 4. For image builds outside `vm.yml` too: a mirror of the packages of the snapshot that
    podos keeps. Done on 2026-12-25: `vm/image/kept.env` and
    `images/systems/ubuntu/kept.env` (`images/tools/mirror.py`, T-093).
@@ -8030,6 +8029,11 @@ same `vm/image/` make the same image (`bdccf9f8...` in all candidates of
 gh workflow run vm.yml -f candidate=true -f kernel_sha256=SUM -f image_run=RUN
 # the image in its SHA256SUMS is the one of RUN; a changed vm/image/ stops it
 ```
+
+## Done
+
+2027-01-01: the release `vm-20270101-08e22e9` has the image of run 51893123737, byte for byte. Its run 53072422458
+took it with `image_run`, booted it with both kernels, and named the run in its summary.
 
 # T-102: uml-inproc: the guard takes a wrapped MemAvailable of lxcfs as a large host
 
@@ -14846,7 +14850,7 @@ vm/soak/soak.sh KERNEL PASST DISK.zst 20 && sleep 1200 && vm/soak/result.sh   # 
 **Milestone:** M1
 **Priority:** P0
 **Effort:** M
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -14876,6 +14880,30 @@ the memory was gone. A file that is mapped there next comes in by faults, and wh
 kernels/linux/build.sh uml-inproc all   # the check stale5: no wrong page, in seven cases
 ```
 
+## Done
+
+2027-01-01, patch `inproc/0170`, release `vm-20270101-08e22e9`. The patch was read by two readers, and what they found is
+in it.
+
+| Test | `vm-20261226-54e6f35` | this release |
+| --- | --- | --- |
+| the example of the issue, 1 and 4 processors | 32,768 of 96,000 pages wrong | 0 |
+| the same in a guest made by ToolKit 0.2.4 | 32,747 | 0 |
+| 198 calls of `mprotect()` at the limit | 198 report success and change nothing | 198 report `ENOMEM` |
+| the last step of `rustc` 1.100.1 (podssh, fat LTO) | fails, 5 mappings with wrong pages | passes in 19 min 57 s, 0 |
+
+The first repair (2a28ddde) ended `rustc`: it holds more than 61,000 areas of private memory. `um_maps_full()` came
+after that. Speed, 25 boots of each kernel in turns: 0.96 to 1.01 of the time for each call that changed. With `MemoryHigh=1T`,
+the way around, the same step of `rustc` took 86 min.
+
+What stays: a program can still end when the kernel has taken over very many single pages of its private memory (`O_DIRECT`,
+shared futexes), for each splits a mapping at the host and is not counted. It ends with a line, and sees no wrong data.
+
+An earlier repair is on the branch `wip/integrate-20261229` (patches 0170 and 0171). It was not taken: it calls
+`um_evict()` without the lock of `um_tlb_sync()`, it can loop for ever for a program that is being loaded,
+`mprotect()` over a hole fails in it, and a failed `mprotect()` can leave the area with the new flags. These four
+were read in the code. It also turned on huge pages for programs under a memory limit, which makes T-260 worse.
+
 # T-342: passt: what a reader found in the patches 0017 and 0018
 
 **Source:** a reader of the release after `vm-20261226-54e6f35`, 2026-12-31
@@ -14894,9 +14922,12 @@ kernels/linux/build.sh uml-inproc all   # the check stale5: no wrong page, in se
 3. `0018`: with a link-local address in `-a`, or with no `-g`, passt does not know the link-local address of the
    guest before the guest has sent something. A connection from `::1` of the host then goes to `::`.
 
+4. Not from these patches: a new connection from the host is reset about once in 2,200, right after a transfer of 1.5 GB. Seen on
+   2027-01-01 two times with the passt of `vm-20261226-54e6f35` and one time with the new one. The cause is not known.
+
 ## Premise
 
-Read in the code, not shown by a test. None of them is worse than passt without the two patches.
+Points 1 to 3 are read in the code, not shown by a test. None of them is worse than passt without the two patches.
 
 ## Approach
 
@@ -14904,6 +14935,7 @@ Read in the code, not shown by a test. None of them is worse than passt without 
 2. Do not mark the immediate SYN as a repeated one.
 3. For a link-local `-a`, set the address and the link-local address of the guest.
 4. A case of `vm/passt/check.py` for each of the three.
+5. Find who sends the reset of point 4: a capture on both sides of passt, 2,000 connections after such a transfer.
 
 ## Prove
 

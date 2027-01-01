@@ -12,7 +12,7 @@ holds every kernel target but `pvm-host` (on hold, T-116), the images, the LKL l
 manifest for each build, `SHA256SUMS` and its keyless cosign signature
 `SHA256SUMS.sigstore.json`. The images are on `ghcr.io/podutils/podos`.
 `scripts/verify-release.sh TAG` checks a published release. The parts of the VM have a release of
-their own: `vm-20261226-54e6f35` (`vm/README.md`). `docs/HANDOFF.md` has the state of the work,
+their own: `vm-20270101-08e22e9` (`vm/README.md`). `docs/HANDOFF.md` has the state of the work,
 and `TODO/PROGRESS.md` the open work.
 
 ## What podos builds

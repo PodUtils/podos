@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**239 entries: 53 open, 23 partial, 0 blocked, 163 done.**
+**239 entries: 52 open, 22 partial, 0 blocked, 165 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
-| P0 | 1 | 0 | 0 | 2 | 3 |
+| P0 | 0 | 0 | 0 | 3 | 3 |
 | P1 | 1 | 8 | 0 | 66 | 75 |
-| P2 | 21 | 8 | 0 | 68 | 97 |
+| P2 | 21 | 7 | 0 | 69 | 97 |
 | P3 | 30 | 7 | 0 | 27 | 64 |
-| **All** | 53 | 23 | 0 | 163 | 239 |
+| **All** | 52 | 22 | 0 | 165 | 239 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -140,7 +140,7 @@ There is no `XL`: split larger work into two entries.
 | [T-098](core.md) | P2 | M | M1 | defect | done | A guest can end a program while its free memory goes back to the host |
 | [T-099](core.md) | P2 | M | M1 | defect | done | uml-inproc stands still while the host refuses one more thread |
 | [T-100](core.md) | P1 | S | M1 | defect | done | uml-inproc: a program in a time namespace can spin for ever in the vDSO |
-| [T-101](core.md) | P2 | S | M1 | feature | partial | vm.yml can take the image of an earlier run |
+| [T-101](core.md) | P2 | S | M1 | feature | done | vm.yml can take the image of an earlier run |
 | [T-102](core.md) | P1 | S | M1 | defect | done | uml-inproc: the guard takes a wrapped MemAvailable of lxcfs as a large host |
 | [T-103](core.md) | P2 | S | M1 | defect | done | uml-inproc: after a panic of the guest, the host process does not end |
 | [T-104](core.md) | P2 | S | M1 | defect | partial | The link of a UML kernel uses the GNU ld of the host |
@@ -277,5 +277,5 @@ There is no `XL`: split larger work into two entries.
 | [T-338](core.md) | P3 | M | M2 | measurement | open | uml-inproc: a fork in the guest costs 1.6 to 1.8 times one of the host |
 | [T-339](core.md) | P2 | M | M1 | defect | open | passt: one connection of 268 timed out after passt had stood still for 19 s |
 | [T-340](core.md) | P2 | M | M1 | chore | open | The load test of a VM is only on a branch |
-| [T-341](core.md) | P0 | M | M1 | defect | open | uml-inproc: at vm.max_map_count a refused munmap() is dropped, and a mapped file shows old private memory (GitHub #84) |
+| [T-341](core.md) | P0 | M | M1 | defect | done | uml-inproc: at vm.max_map_count a refused munmap() is dropped, and a mapped file shows old private memory (GitHub #84) |
 | [T-342](core.md) | P3 | S | M1 | defect | open | passt: what a reader found in the patches 0017 and 0018 |
