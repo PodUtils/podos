@@ -14865,13 +14865,15 @@ the memory was gone. A file that is mapped there next comes in by faults, and wh
 
 1. Look at each host call that changes a mapping. No answer is dropped.
 2. When the host refuses, the mappings of guest pages make room (`um_evict()`), and the call comes again.
-3. When nothing can make room, the call of the program fails, or the program ends with a line in the log.
-4. The check `stale5` shows the fault on the old kernel.
+3. A program with more areas of private memory than the host process can have mappings hears ENOMEM, as on any machine
+   (`um_maps_full()`). `rustc` is one. The limit of the guest cannot do that: Ubuntu sets it to a million.
+4. When nothing can make room, the call of the program fails, or the program ends with a line in the log.
+5. The check `stale5` shows the fault on the old kernel.
 
 ## Prove
 
 ```sh
-kernels/linux/build.sh uml-inproc all   # the check stale5: no wrong page, in six cases
+kernels/linux/build.sh uml-inproc all   # the check stale5: no wrong page, in seven cases
 ```
 
 # T-342: passt: what a reader found in the patches 0017 and 0018

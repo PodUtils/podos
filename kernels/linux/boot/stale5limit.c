@@ -14,13 +14,61 @@
 #include <unistd.h>
 #include "stale5.h"
 
+// How many areas of private memory the guest allows one program: its default leaves room at the host
+int s5_cap(const char *n)
+{
+	return s5_write_str("/sys/module/um/parameters/map_cap", n);
+}
+
+// A program that gives back every other page of its memory, as the allocator of a large rustc does: 70,000 areas. munmap() says ENOMEM
+// at some point, and the program goes on. What it has keeps its contents, and a large scattered file can still be read.
+int s5_areas_child(const char *dir)
+{
+	const long n = 70000;
+	long refused = 0, bad = 0, later = 0, first = 0;
+	int file = s5_make_pattern_file(dir, 1), many;
+	char *p, *m;
+
+	if (file < 0 || s5_write_str("/proc/sys/vm/max_map_count", "1048576"))
+		return 2;
+	p = mmap(NULL, 2 * n * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (p == MAP_FAILED)
+		return 2;
+	for (long i = 0; i < 2 * n; i++)
+		*(volatile uint64_t *)(p + i * PG) = OLD_TAG | (uint64_t)i;
+	for (long i = 0; i < n; i++) {
+		char *at = p + (2 * i + 1) * PG;
+
+		if (munmap(at, PG)) {
+			first = refused++ ? first : i;
+			bad += *(volatile uint64_t *)at != (OLD_TAG | (uint64_t)(2 * i + 1));
+		} else if (i % 16 == 0) {
+			char *f = mmap(at, PG, PROT_READ, MAP_PRIVATE | MAP_FIXED_NOREPLACE, file, 0);
+
+			bad += f != at || *(volatile uint64_t *)f != NEW_TAG;
+		}
+	}
+	for (long i = 0; i < n; i++)
+		bad += *(volatile uint64_t *)(p + 2 * i * PG) != (OLD_TAG | (uint64_t)(2 * i));
+	if (s5_make_scattered(dir, 60000, &many, &m))
+		return 2;
+	// half of it goes as a whole: after that there is room again
+	munmap(p, n * PG);
+	usleep(200000);
+	for (long i = 2 * n - 200; i < 2 * n; i += 2)
+		later += munmap(p + (i + 1) * PG, PG) != 0;
+	printf("podos-boot: stale5[areas]: %ld of %ld refused, the first at %ld; %ld pages wrong; %ld refused when there was room\n",
+	       refused, n, first, bad, later);
+	return bad || later || !refused;
+}
+
 // Fill the limit of the host with private areas of one page. The limit of the guest must not come first.
 static char *fill_limit(void)
 {
 	const long many = 70000;
 	char *m;
 
-	if (s5_write_str("/proc/sys/vm/max_map_count", "200000"))
+	if (s5_write_str("/proc/sys/vm/max_map_count", "200000") || s5_cap("1000000"))
 		return NULL;
 	m = mmap(NULL, many * PG, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
 	if (m == MAP_FAILED)

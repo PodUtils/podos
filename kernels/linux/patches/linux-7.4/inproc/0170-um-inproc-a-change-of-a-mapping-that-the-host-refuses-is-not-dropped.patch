@@ -6,6 +6,11 @@ and told the program so, and the old private memory stayed mapped. A file that w
 fault where the old memory lay, so the program read its own old memory in place of the file, with no error (GitHub #84). A program comes
 there with a large file whose pages are scattered in memory: each takes a mapping of its own at the host.
 
+A program can also have that many areas of private memory: the last step of a large rustc build has, for its allocator gives back pieces
+of its memory. On any machine it hears ENOMEM at vm.max_map_count, and goes on. The guest lowered its own limit to that of the host less
+4,000 for this, but Ubuntu sets it to a million. So there is a limit of its own now (um_maps_full(), um.map_cap=): the areas of private
+memory only, for those of shared pages take no mapping for good. They are counted only for a program with more areas than that.
+
 The mappings of guest pages are a cache of the page tables, and um_evict() already drops them when a guest page finds no room. Now each
 other change does that too, and no answer is dropped:
 
@@ -28,18 +33,23 @@ Origin: podos, GitHub #84 (T-341).
 Reproducer: the check "stale5" of kernels/linux/boot/check-inproc.sh.
 
 ---
- arch/um/include/asm/inproc.h |  22 +++-
+ arch/um/include/asm/inproc.h |  37 +++++-
+ arch/um/include/asm/mmu.h    |   3 +
+ arch/um/inproc/cpu.c         |   6 +
  arch/um/inproc/host.c        |  18 ++-
- arch/um/inproc/image.c       |  28 ++++-
- arch/um/inproc/keep.c        |  96 ++++++++++++----
- arch/um/inproc/mm.c          | 266 +++++++++++++++++++++++++++++++++----------
+ arch/um/inproc/image.c       |  28 +++-
+ arch/um/inproc/keep.c        |  96 +++++++++++---
+ arch/um/inproc/mm.c          | 308 ++++++++++++++++++++++++++++++++++---------
  arch/um/inproc/trap.c        |   4 +-
  arch/um/inproc/turn.c        |   4 +
+ mm/mmap.c                    |   4 +
  mm/mprotect.c                |  16 ++-
- 8 files changed, 355 insertions(+), 99 deletions(-)
+ mm/mremap.c                  |   4 +
+ mm/vma.c                     |  14 ++
+ 13 files changed, 443 insertions(+), 99 deletions(-)
 
 diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
-index 998ec86..ba4c609 100644
+index 998ec86..5360b5e 100644
 --- a/arch/um/include/asm/inproc.h
 +++ b/arch/um/include/asm/inproc.h
 @@ -149,6 +149,7 @@ struct um_hproc {
@@ -69,7 +79,7 @@ index 998ec86..ba4c609 100644
  bool um_seg_recycle(struct um_hproc *hp);
  extern unsigned long um_nr_kept, um_nr_mapped, um_nr_reset;
  
-@@ -314,10 +317,17 @@ void um_map_begin(struct mm_struct *mm, unsigned long *flags);
+@@ -314,10 +317,32 @@ void um_map_begin(struct mm_struct *mm, unsigned long *flags);
  void um_map_end(struct mm_struct *mm, unsigned long start, unsigned long end, unsigned long flags);
  void um_sync_before_fork(struct mm_struct *mm);
  void um_unmap_user(void);
@@ -79,6 +89,21 @@ index 998ec86..ba4c609 100644
 +			 unsigned long f);
 +bool um_make_hole(struct mm_struct *mm, unsigned long start, unsigned long end);
 +void um_mm_refused(struct mm_struct *mm, long err);
++
++/* mmap() goes on so far above the limit of um_maps_full(), for a split can wait and memory cannot */
++#define UM_MAPS_MORE	1000
++extern int um_map_cap;
++bool um_maps_count(struct mm_struct *mm, int more);
++
++/*
++ * Has the program as many areas of private memory as its host process can have mappings? Then it is to hear ENOMEM, as at vm.max_map_count
++ * of any machine. The limit of the guest cannot say that: it also counts areas of shared pages, whose mappings come and go (um_evict()),
++ * and a distribution sets it to a million. The mmap lock is held for writing.
++ */
++static inline bool um_maps_full(struct mm_struct *mm, int more)
++{
++	return unlikely(mm->map_count >= READ_ONCE(um_map_cap)) && um_maps_count(mm, more);
++}
  void um_vma_map(struct vm_area_struct *vma, unsigned long start, unsigned long end, bool populate);
  void um_vma_unmap(struct vm_area_struct *vma, unsigned long start, unsigned long end);
  bool um_replace_at_once(struct mm_struct *mm, unsigned long len);
@@ -88,6 +113,44 @@ index 998ec86..ba4c609 100644
  unsigned long um_vma_move(struct vm_area_struct *old_vma, struct vm_area_struct *new_vma, unsigned long from, unsigned long to,
  			  unsigned long len);
  void um_vma_move_back(struct vm_area_struct *new_vma, struct vm_area_struct *vma, unsigned long from, unsigned long to, unsigned long len);
+diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
+index cc5458a..00f6132 100644
+--- a/arch/um/include/asm/mmu.h
++++ b/arch/um/include/asm/mmu.h
+@@ -32,6 +32,9 @@ typedef struct mm_context {
+ 	bool promised;			/* an exec: an empty host process is kept for it (um_hp_promise()) */
+ 	bool exec;			/* a new program, whose stack is not in place yet: nothing is mapped */
+ 	struct mutex map_lock;		/* holes in host memory are filled one at a time */
++	int maps_budget;		/* so many changes before the areas are counted again (um_maps_full()) */
++	int maps_over;			/* the areas above the limit */
++	unsigned long maps_looked;	/* jiffies, when they were counted; 0: never */
+ 
+ 	/* Address range in need of a TLB sync */
+ 	spinlock_t sync_tlb_lock;
+diff --git a/arch/um/inproc/cpu.c b/arch/um/inproc/cpu.c
+index 902f9a9..1a7309c 100644
+--- a/arch/um/inproc/cpu.c
++++ b/arch/um/inproc/cpu.c
+@@ -836,6 +836,10 @@ static void __init um_map_limit(void)
+ {
+ 	char buf[24];
+ 	int fd = hsys(__NR_openat, -100 /* AT_FDCWD */, "/proc/sys/vm/max_map_count", 02000000 /* O_RDONLY | O_CLOEXEC */, 0, 0, 0), n, max;
++	bool given = um_map_cap != INT_MAX;
++
++	if (!given)
++		um_map_cap = 65530 - 4000;	/* the default of Linux, should the host not say */
+ 
+ 	if (fd < 0)
+ 		return;
+@@ -847,6 +851,8 @@ static void __init um_map_limit(void)
+ 	max = simple_strtoul(buf, NULL, 10);
+ 	if (max > 8000)
+ 		sysctl_max_map_count = min(sysctl_max_map_count, max - 4000);
++	if (!given)
++		um_map_cap = max > 8000 ? max - 4000 : max / 2;
+ }
+ 
+ static int __init um_mode_report(void)
 diff --git a/arch/um/inproc/host.c b/arch/um/inproc/host.c
 index d587812..f4717e3 100644
 --- a/arch/um/inproc/host.c
@@ -480,7 +543,7 @@ index f97665c..fc78cc7 100644
  		}
  		if (s->cow || s->prot != s->prot0)
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
-index 559a157..7284ce8 100644
+index 559a157..6078168 100644
 --- a/arch/um/inproc/mm.c
 +++ b/arch/um/inproc/mm.c
 @@ -18,6 +18,7 @@
@@ -663,15 +726,59 @@ index 559a157..7284ce8 100644
  }
  
  struct um_visit {
-@@ -711,6 +780,7 @@ static void um_visit_fn(void *p)
+@@ -709,8 +778,51 @@ static void um_visit_fn(void *p)
+ 	v->fn(v->arg);
+ }
  
++/* The areas of private memory that a program can have: from the host (um_map_limit()), or um.map_cap=N */
++int um_map_cap __read_mostly = INT_MAX;
++#undef MODULE_PARAM_PREFIX
++#define MODULE_PARAM_PREFIX "um."
++module_param_named(map_cap, um_map_cap, int, 0600);
++
++/*
++ * um_maps_full() for a program with that many areas of all kinds. To count them takes some milliseconds: so not before they can be at the
++ * limit, one change adds four mappings at most, and not more than ten times in a second, for an mmap() thirty times. Near the limit the
++ * answer can be "full" a little too early.
++ */
++bool um_maps_count(struct mm_struct *mm, int more)
++{
++	mm_context_t *ctx = &mm->context;
++
++	if (ctx->guest_mem)		/* all of its mappings can go */
++		return false;
++	/* it has asked with UM_MAPS_MORE before it began, and must not stop in the middle: the memory has moved */
++	if (!more && current->thread.regs.regs.syscall == __NR_mremap)
++		return false;
++	if (ctx->maps_budget <= 0 && (!ctx->maps_looked || time_after_eq(jiffies, ctx->maps_looked + HZ / (more ? 30 : 10)))) {
++		struct vm_area_struct *vma;
++		VMA_ITERATOR(vmi, mm, 0);
++		int n = 0;
++
++		for_each_vma(vmi, vma)
++			n += um_vma_is_host(vma);
++		ctx->maps_looked = jiffies ?: 1;
++		ctx->maps_budget = max(um_map_cap - n, 0) / 4;
++		ctx->maps_over = max(n - um_map_cap, 0);
++	}
++	if (ctx->maps_budget > 0) {
++		ctx->maps_budget--;
++		return false;
++	}
++	if (ctx->maps_over < more) {
++		ctx->maps_over++;
++		return false;
++	}
++	return true;
++}
++
  static void um_protect_fn(void *p);
  static void um_move_fn(void *p);
 +static void um_unmap_fn(void *p);
  
  static void um_in_mm(struct mm_struct *mm, void (*fn)(void *), void *arg)
  {
-@@ -750,7 +820,7 @@ static void um_drop_kept_fn(void *p)
+@@ -750,7 +862,7 @@ static void um_drop_kept_fn(void *p)
  {
  	struct um_map_args *a = p;
  
@@ -680,7 +787,7 @@ index 559a157..7284ce8 100644
  }
  
  /* A VMA has got the range [start, end) */
-@@ -772,10 +842,15 @@ void um_vma_map(struct vm_area_struct *vma, unsigned long start, unsigned long e
+@@ -772,10 +884,15 @@ void um_vma_map(struct vm_area_struct *vma, unsigned long start, unsigned long e
  		um_prefault(vma, start);
  		return;
  	}
@@ -699,7 +806,7 @@ index 559a157..7284ce8 100644
  	/*
  	 * Guest pages in the range are hidden now (the arguments of a new program). At once: the kernel itself may
  	 * write there next, and would hit the fresh host page without a fault.
-@@ -813,7 +888,7 @@ static void um_unmap_fn(void *p)
+@@ -813,7 +930,7 @@ static void um_unmap_fn(void *p)
  {
  	struct um_map_args *a = p;
  
@@ -708,7 +815,7 @@ index 559a157..7284ce8 100644
  }
  
  /* Is a program being loaded, or does it run? */
-@@ -826,12 +901,12 @@ static bool um_in_exec(void)
+@@ -826,12 +943,12 @@ static bool um_in_exec(void)
  
  void um_vma_unmap(struct vm_area_struct *vma, unsigned long start, unsigned long end)
  {
@@ -723,7 +830,7 @@ index 559a157..7284ce8 100644
  	if (!um_vma_is_host(vma) || vma->vm_mm->context.dead || vma->vm_mm->context.exec)
  		return;
  	if (a.flags)	/* a loader: the list of kept mappings wants the range as a whole */
-@@ -852,23 +927,42 @@ bool um_replace_at_once(struct mm_struct *mm, unsigned long len)
+@@ -852,23 +969,42 @@ bool um_replace_at_once(struct mm_struct *mm, unsigned long len)
  	return len <= SZ_4M || !hp || READ_ONCE(hp->keeping) || um_in_exec();
  }
  
@@ -774,7 +881,7 @@ index 559a157..7284ce8 100644
  	}
  }
  
-@@ -878,7 +972,7 @@ static void um_protect_fn(void *p)
+@@ -878,7 +1014,7 @@ static void um_protect_fn(void *p)
  	struct mm_struct *mm = a->vma->vm_mm;
  	unsigned long addr, next, from = a->start;
  
@@ -783,7 +890,7 @@ index 559a157..7284ce8 100644
  	if (!a->vma->anon_vma) {
  		um_protect_run(a, a->start, a->end);
  		return;
-@@ -917,14 +1011,43 @@ static void um_protect_fn(void *p)
+@@ -917,14 +1053,43 @@ static void um_protect_fn(void *p)
  		um_protect_run(a, from, a->end);
  }
  
@@ -830,7 +937,7 @@ index 559a157..7284ce8 100644
  	if ((vma->vm_flags & (VM_WRITE | VM_UMIMG | VM_UMFILE)) == (VM_WRITE | VM_UMIMG)) {
  		mutex_lock(&vma->vm_mm->context.map_lock);
  		um_debug_sites(vma->vm_mm, vma, start, NULL, end - start, UM_DEBUG_PROTECT);
-@@ -934,8 +1057,6 @@ void um_vma_protect(struct vm_area_struct *vma, unsigned long start, unsigned lo
+@@ -934,8 +1099,6 @@ void um_vma_protect(struct vm_area_struct *vma, unsigned long start, unsigned lo
  		um_tlb_flush_now(vma->vm_mm);
  }
  
@@ -839,7 +946,7 @@ index 559a157..7284ce8 100644
  /*
   * How much of the range has moved, holes counted. Less than LEN: the host has refused to move a page that is there, for example because the process
   * has as many mappings as it may have. A page of the guest may stay: its entry brings it to the new address. A move over several mappings of the host can
-@@ -944,6 +1065,7 @@ static bool um_host_mapped(unsigned long page);
+@@ -944,6 +1107,7 @@ static bool um_host_mapped(unsigned long page);
  static unsigned long um_move_run(struct mm_struct *mm, unsigned long from, unsigned long to, unsigned long len)
  {
  	unsigned long done = 0;
@@ -847,7 +954,7 @@ index 559a157..7284ce8 100644
  
  	while (done < len) {
  		unsigned long n = len - done;
-@@ -952,6 +1074,11 @@ static unsigned long um_move_run(struct mm_struct *mm, unsigned long from, unsig
+@@ -952,6 +1116,11 @@ static unsigned long um_move_run(struct mm_struct *mm, unsigned long from, unsig
  		/* one host mapping at a time: look for its length by halves */
  		for (;;) {
  			ret = hsys(__NR_mremap, from + done, n, n, MREMAP_MAYMOVE | MREMAP_FIXED, to + done, 0);
@@ -859,7 +966,7 @@ index 559a157..7284ce8 100644
  			if (ret == (long)(to + done) || n == PAGE_SIZE)
  				break;
  			n = PAGE_ALIGN(n / 2);
-@@ -967,8 +1094,10 @@ static unsigned long um_move_run(struct mm_struct *mm, unsigned long from, unsig
+@@ -967,8 +1136,10 @@ static unsigned long um_move_run(struct mm_struct *mm, unsigned long from, unsig
  static void um_unmap_moved(void *p, unsigned long addr)
  {
  	struct um_map_args *a = p;
@@ -871,7 +978,7 @@ index 559a157..7284ce8 100644
  }
  
  static void um_move_fn(void *p)
-@@ -976,7 +1105,7 @@ static void um_move_fn(void *p)
+@@ -976,7 +1147,7 @@ static void um_move_fn(void *p)
  	struct um_map_args *a = p;
  	unsigned long flags, done;
  
@@ -880,7 +987,7 @@ index 559a157..7284ce8 100644
  	um_map_begin(a->vma->vm_mm, &flags);
  	done = um_move_run(a->vma->vm_mm, a->start, a->to, a->end - a->start);
  	/*
-@@ -986,6 +1115,8 @@ static void um_move_fn(void *p)
+@@ -986,6 +1157,8 @@ static void um_move_fn(void *p)
  	if (a->vma->anon_vma)
  		um_each_guest_page(a->vma->vm_mm, a->start, a->start + done, um_unmap_moved, a);
  	um_map_end(a->vma->vm_mm, a->to, a->to + done, flags);
@@ -889,7 +996,7 @@ index 559a157..7284ce8 100644
  	a->end = a->start + done;
  }
  
-@@ -1029,7 +1160,7 @@ static void um_advise_fn(void *p)
+@@ -1029,7 +1202,7 @@ static void um_advise_fn(void *p)
  	struct um_map_args *a = p;
  
  	if (a->flags == MADV_HUGEPAGE || a->flags == MADV_NOHUGEPAGE || a->flags == MADV_WIPEONFORK || a->flags == MADV_KEEPONFORK)
@@ -898,7 +1005,7 @@ index 559a157..7284ce8 100644
  	if (h_madvise(a->start, a->end - a->start, a->flags) == -EAGAIN)
  		a->again = true;
  }
-@@ -1142,7 +1273,7 @@ void um_exec_stack(struct vm_area_struct *vma)
+@@ -1142,7 +1315,7 @@ void um_exec_stack(struct vm_area_struct *vma)
  		struct um_map_args a = { .vma = vma, .start = vma->vm_start, .end = vma->vm_end };
  
  		/* as far down as the stack may grow; programs and libraries are below that */
@@ -907,7 +1014,7 @@ index 559a157..7284ce8 100644
  		um_in_mm(mm, um_map_anon, &a);
  	}
  	for (addr = max(vma->vm_start, mm->arg_start & PAGE_MASK); addr < vma->vm_end; addr += PAGE_SIZE) {
-@@ -1340,9 +1471,8 @@ bool um_fault_host_vma(struct mm_struct *mm, struct vm_area_struct *vma, unsigne
+@@ -1340,9 +1513,8 @@ bool um_fault_host_vma(struct mm_struct *mm, struct vm_area_struct *vma, unsigne
  			t->fault_count = 0;
  		} else if (++t->fault_count > 8) {
  			/* mapped, allowed, and it faults: the protection of the host mapping is wrong */
@@ -919,7 +1026,7 @@ index 559a157..7284ce8 100644
  				*err = -EFAULT;
  		}
  	} else if (vma->vm_flags & VM_UMIMG) {
-@@ -1350,10 +1480,14 @@ bool um_fault_host_vma(struct mm_struct *mm, struct vm_area_struct *vma, unsigne
+@@ -1350,10 +1522,14 @@ bool um_fault_host_vma(struct mm_struct *mm, struct vm_area_struct *vma, unsigne
  	} else {
  		/* a hole for sure, whatever the list of kept mappings says: not um_map_anon() */
  		um_map_begin(mm, &flags);
@@ -935,7 +1042,7 @@ index 559a157..7284ce8 100644
  	}
  	mutex_unlock(&mm->context.map_lock);
  	return true;
-@@ -1383,10 +1517,12 @@ void um_test_look(void)
+@@ -1383,10 +1559,12 @@ void um_test_look(void)
  /* ---- host memory that the guest kernel needs as a page ---- */
  
  struct um_copy_args {
@@ -948,7 +1055,7 @@ index 559a157..7284ce8 100644
  };
  
  unsigned long um_copy_user(void *to, const void *from, unsigned long n);
-@@ -1396,16 +1532,21 @@ static void um_copy_fn(void *p)
+@@ -1396,16 +1574,21 @@ static void um_copy_fn(void *p)
  	struct um_copy_args *a = p;
  	unsigned long page = a->addr & PAGE_MASK;
  
@@ -974,7 +1081,7 @@ index 559a157..7284ce8 100644
  		pagefault_disable();
  		a->left = um_copy_user(a->buf, (void *)a->addr, a->len);
  		pagefault_enable();
-@@ -1425,7 +1566,7 @@ static void um_unprotect_fn(void *p)
+@@ -1425,7 +1608,7 @@ static void um_unprotect_fn(void *p)
  {
  	struct um_copy_args *a = p;
  
@@ -983,7 +1090,7 @@ index 559a157..7284ce8 100644
  }
  
  /*
-@@ -1434,7 +1575,7 @@ static void um_unprotect_fn(void *p)
+@@ -1434,7 +1617,7 @@ static void um_unprotect_fn(void *p)
   */
  static void um_write_site(struct mm_struct *mm, struct vm_area_struct *vma, unsigned long addr, const u8 *bytes, int n)
  {
@@ -992,7 +1099,7 @@ index 559a157..7284ce8 100644
  	int off = addr & 7;
  	u8 b[8], cc = 0xcc;
  
-@@ -1499,7 +1640,7 @@ static void um_debug_sites(struct mm_struct *mm, struct vm_area_struct *vma, uns
+@@ -1499,7 +1682,7 @@ static void um_debug_sites(struct mm_struct *mm, struct vm_area_struct *vma, uns
  	if (vma->vm_flags & VM_UMFILE)
  		goto out;
  	for (i = 0; um_site_bytes(img, i, &pos, &n, now, was); i++) {
@@ -1001,7 +1108,7 @@ index 559a157..7284ce8 100644
  
  		if (!n || pos + n <= from || pos >= to)
  			continue;
-@@ -1526,7 +1667,7 @@ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
+@@ -1526,7 +1709,7 @@ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
  	struct vm_area_struct *vma = vmf->vma;
  	struct mm_struct *mm = vma->vm_mm;
  	unsigned long addr = vmf->address & PAGE_MASK;
@@ -1010,7 +1117,7 @@ index 559a157..7284ce8 100644
  	struct folio *folio;
  	vm_fault_t ret;
  	pte_t entry;
-@@ -1560,6 +1701,11 @@ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
+@@ -1560,6 +1743,11 @@ vm_fault_t um_host_page_to_guest(struct vm_fault *vmf)
  		if (vma->vm_flags & VM_EXEC)	/* first the word, then the copy */
  			um_debug_sites(mm, vma, addr, NULL, PAGE_SIZE, UM_DEBUG_WRITE);
  		um_in_mm(mm, um_copy_fn, &a);
@@ -1022,7 +1129,7 @@ index 559a157..7284ce8 100644
  		if (a.left && (vma->vm_flags & VM_UMIMG)) {
  			/* a part of the image that the process has not touched */
  			if (um_image_read(vma, addr, a.buf)) {
-@@ -1609,7 +1755,7 @@ unlock:
+@@ -1609,7 +1797,7 @@ unlock:
  /* ptrace and /proc/PID/mem on host memory: no page is taken over. Returns what was copied, 0 for "use the pages". */
  int um_access_host(struct mm_struct *mm, struct vm_area_struct *vma, unsigned long addr, void *buf, int len, int write)
  {
@@ -1067,6 +1174,21 @@ index 25703f9..8780360 100644
  			if (READ_ONCE(mm->context.sync_tlb_range_to))
  				um_tlb_sync(mm);
  			current->thread.turn = false;	/* before an interrupt can ask this CPU to leave */
+diff --git a/mm/mmap.c b/mm/mmap.c
+index a4830db..c9bdd73 100644
+--- a/mm/mmap.c
++++ b/mm/mmap.c
+@@ -384,6 +384,10 @@ unsigned long do_mmap(struct file *file, unsigned long addr,
+ 	/* Too many mappings? */
+ 	if (mm->map_count > get_sysctl_max_map_count())
+ 		return -ENOMEM;
++#ifdef CONFIG_UML_INPROC
++	if (!(file && (flags & MAP_SHARED)) && um_maps_full(mm, UM_MAPS_MORE))
++		return -ENOMEM;
++#endif
+ 
+ 	/*
+ 	 * addr is returned from get_unmapped_area,
 diff --git a/mm/mprotect.c b/mm/mprotect.c
 index b8e06fe..6de04b0 100644
 --- a/mm/mprotect.c
@@ -1111,3 +1233,57 @@ index b8e06fe..6de04b0 100644
  #endif
  
  	if (vma_flags_test(&old_vma_flags, VMA_ACCOUNT_BIT) &&
+diff --git a/mm/mremap.c b/mm/mremap.c
+index cdbd14e..a31034b 100644
+--- a/mm/mremap.c
++++ b/mm/mremap.c
+@@ -1034,6 +1034,10 @@ static bool __check_map_count_against_split(struct mm_struct *mm,
+ 	int map_count = mm->map_count;
+ 
+ 	mmap_assert_write_locked(mm);
++#ifdef CONFIG_UML_INPROC
++	if (um_maps_full(mm, UM_MAPS_MORE))
++		return false;
++#endif
+ 
+ 	/*
+ 	 * At the point of shrinking the VMA, if new_len < old_len, we unmap
+diff --git a/mm/vma.c b/mm/vma.c
+index a4050cb..fd9f646 100644
+--- a/mm/vma.c
++++ b/mm/vma.c
+@@ -633,6 +633,10 @@ int split_vma(struct vma_iterator *vmi, struct vm_area_struct *vma,
+ {
+ 	if (vma->vm_mm->map_count >= get_sysctl_max_map_count())
+ 		return -ENOMEM;
++#ifdef CONFIG_UML_INPROC
++	if (um_vma_is_host(vma) && um_maps_full(vma->vm_mm, 0))
++		return -ENOMEM;
++#endif
+ 
+ 	return __split_vma(vmi, vma, addr, new_below);
+ }
+@@ -1535,6 +1539,12 @@ static int vms_gather_munmap_vmas(struct vma_munmap_struct *vms,
+ 			error = -ENOMEM;
+ 			goto map_count_exceeded;
+ 		}
++#ifdef CONFIG_UML_INPROC
++		if (vms->end < vms->vma->vm_end && um_vma_is_host(vms->vma) && um_maps_full(vms->vma->vm_mm, 0)) {
++			error = -ENOMEM;
++			goto map_count_exceeded;
++		}
++#endif
+ 
+ 		/* Don't bother splitting the VMA if we can't unmap it anyway */
+ 		if (vma_is_sealed(vms->vma)) {
+@@ -3264,6 +3274,10 @@ int do_brk_flags(struct vma_iterator *vmi, struct vm_area_struct *vma,
+ 
+ 	if (mm->map_count > get_sysctl_max_map_count())
+ 		return -ENOMEM;
++#ifdef CONFIG_UML_INPROC
++	if (um_maps_full(mm, UM_MAPS_MORE))
++		return -ENOMEM;
++#endif
+ 
+ 	if (security_vm_enough_memory_mm(mm, len >> PAGE_SHIFT))
+ 		return -ENOMEM;

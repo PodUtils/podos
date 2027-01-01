@@ -4,9 +4,10 @@
 //   plain      the example of the issue: scattered pages of a file, 3000 pieces given back, a file mapped at each, compared with pread().
 //   fuzz       1500 steps in random order at the limit: munmap(), mmap(MAP_FIXED), mprotect(), mremap().
 //   cgroup     as plain, in a cgroup with memory.high=1T: private memory is guest pages there.
+//   areas      a program with 70,000 areas of private memory gets ENOMEM from munmap(), keeps its data, and lives.
 //   race       pages that the kernel has taken over go and come back as private memory, while another thread makes the kernel drop
 //              mappings to get room.
-//   hardlimit  private areas alone fill the limit, so nothing can make room: munmap() works, or the program ends. No old memory, and
+//   hardlimit  (um.map_cap= switches the limit of the guest off) private areas alone fill that of the host, so nothing can make room: munmap() works, or the program ends. No old memory, and
 //              what another thread writes to a file at that moment has no zeros in it (written).
 //   protect    the same with mprotect(): it works, or it says so, and nothing is half done.
 #define _GNU_SOURCE
@@ -405,6 +406,7 @@ int stale5_check(const char *dev)
 	if (!WIFEXITED(st3) || WEXITSTATUS(st3) != 0)
 		bad = 1;
 
+	bad |= run_child(s5_areas_child, MNT_DIR, 0, "areas");
 	bad |= run_child(s5_race_child, MNT_DIR, 0, "race");
 	bad |= run_child(s5_protect_child, MNT_DIR, 0, "protect");
 	bad |= run_child(s5_hardlimit_child, MNT_DIR, 1, "hardlimit");
