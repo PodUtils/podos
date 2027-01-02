@@ -1,6 +1,6 @@
 # Progress
 
-`TODO/INDEX.md` holds 239 entries: 52 open, 22 partial, 0 blocked, 165 done.
+`TODO/INDEX.md` holds 239 entries: 51 open, 21 partial, 0 blocked, 167 done.
 
 This page holds the counts, the current state, the work order, and the
 questions for the owner. `docs/HANDOFF.md` holds onboarding details. Write
@@ -131,12 +131,10 @@ releases of 2026-12-26. An entry that waits for somebody says so: take the next 
 53. T-232 (P2, M2): No image of podos has a browser, or Docker for a box of
     its own.
 54. T-238 (P3, M1): The checks of the hostfs shares never ran on gVisor.
-55. T-239 (P2, M1): A machine state never moved between two hosted notebooks.
 56. T-218 (P3, M2): Downloads of a build that have one source and no pin of
     podos.
 57. T-280 (P2, M3): kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on
     an 8370C.
-58. T-290 (P3, M2): docker load takes no OCI archive of podos.
 59. T-270 (P1, M1, partial): UML: a file on a share loses data when its other
     hard link is looked up.
 60. T-271 (P2, M1, partial): UML: a limit for the size of a file on the host
