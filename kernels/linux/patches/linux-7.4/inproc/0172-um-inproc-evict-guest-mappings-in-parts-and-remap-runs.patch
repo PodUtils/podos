@@ -1,0 +1,378 @@
+Subject: [PATCH] um: inproc: evict guest mappings in parts and remap contiguous runs
+
+When a host process reaches vm.max_map_count (65,530 by default), um_evict()
+unmapped every guest-page host mapping across the whole address space. Under a
+memory limit, a large build such as rustc fat LTO thrashed between 58,000 and
+9,000 mappings and ran 4.4 times slower because every evicted page faulted back
+one 4 KiB page at a time.
+
+Evict guest mappings in bounded slices from a rotating cursor (evict_addr)
+instead, dropping fragmented runs (< 16 pages) first and keeping contiguous
+runs of 64 KiB or more mapped until a full pass is not enough. Always cut at a
+physical discontinuity or an unmapped page so h_munmap() never splits a host
+mapping, and count a batch as freed only when um_run_unmap() succeeds. On a
+last-resort pass, evict 2 MiB huge guest pages too before giving up.
+
+In um_remap_page(), mark adjacent physically-contiguous present PTEs with equal
+permissions in the same PMD together so one fault remaps up to 2 MiB in one
+host mmap().
+
+Origin: podos, GitHub #41 (T-070).
+---
+diff --git a/arch/um/include/asm/inproc.h b/arch/um/include/asm/inproc.h
+index 5360b5e..ed10179 100644
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -315,6 +315,7 @@ pte_t *um_map_begin_beside(struct mm_struct *mm, unsigned long addr, spinlock_t
+ bool um_touch_ptes(struct mm_struct *mm, unsigned long start, unsigned long end, unsigned long set);
+ void um_map_begin(struct mm_struct *mm, unsigned long *flags);
+ void um_map_end(struct mm_struct *mm, unsigned long start, unsigned long end, unsigned long flags);
++int um_leaf_prot(unsigned long v);
+ void um_sync_before_fork(struct mm_struct *mm);
+ void um_unmap_user(void);
+ long um_host_call(struct mm_struct *mm, long nr, unsigned long a, unsigned long b, unsigned long c, unsigned long d, unsigned long e,
+diff --git a/arch/um/include/asm/mmu.h b/arch/um/include/asm/mmu.h
+index ac1996c..130c408 100644
+--- a/arch/um/include/asm/mmu.h
++++ b/arch/um/include/asm/mmu.h
+@@ -40,6 +40,7 @@
+ 	spinlock_t sync_tlb_lock;
+ 	unsigned long sync_tlb_range_from;
+ 	unsigned long sync_tlb_range_to;
++	unsigned long evict_addr;		/* clock hand for partial eviction (mm.c) */
+ } mm_context_t;
+ 
+ #define INIT_MM_CONTEXT(mm)						\
+diff --git a/arch/um/inproc/fault.c b/arch/um/inproc/fault.c
+index 419cd09..fa2dac3 100644
+--- a/arch/um/inproc/fault.c
++++ b/arch/um/inproc/fault.c
+@@ -74,10 +74,49 @@ static void um_remap_page(struct mm_struct *mm, unsigned long addr)
+ 	pte = pte_offset_map_lock(mm, pmd, addr, &ptl);
+ 	if (!pte)
+ 		return;
+-	if (pte_val(*pte) & _PAGE_PRESENT)
+-		WRITE_ONCE(*pte, pte_mkneedsync(*pte));
+-	pte_unmap_unlock(pte, ptl);
+-	um_tlb_mark_sync(mm, addr & PAGE_MASK, (addr & PAGE_MASK) + PAGE_SIZE);
++	{
++		unsigned long page = addr & PAGE_MASK, run_start = page, run_end = page + PAGE_SIZE;
++		unsigned long v = pte_val(*pte);
++
++		if (v & _PAGE_PRESENT) {
++			int prot = um_leaf_prot(v);
++
++			WRITE_ONCE(*pte, pte_mkneedsync(*pte));
++			if (prot >= 0) {
++				unsigned long phys = v & PAGE_MASK, cur_phys = phys;
++				unsigned long pmd_start = addr & PMD_MASK, pmd_end = pmd_start + PMD_SIZE;
++				pte_t *p = pte;
++
++				while (run_start > pmd_start && cur_phys >= PAGE_SIZE) {
++					unsigned long pv = pte_val(*(p - 1));
++
++					if (!(pv & _PAGE_PRESENT) || um_leaf_prot(pv) != prot ||
++					    (pv & PAGE_MASK) != cur_phys - PAGE_SIZE)
++						break;
++					p--;
++					run_start -= PAGE_SIZE;
++					cur_phys -= PAGE_SIZE;
++					WRITE_ONCE(*p, pte_mkneedsync(*p));
++				}
++				p = pte;
++				cur_phys = phys;
++				while (run_end < pmd_end) {
++					unsigned long pv = pte_val(*(p + 1));
++
++					if (!(pv & _PAGE_PRESENT) || um_leaf_prot(pv) != prot ||
++					    (pv & PAGE_MASK) != cur_phys + PAGE_SIZE)
++						break;
++					p++;
++					run_end += PAGE_SIZE;
++					cur_phys += PAGE_SIZE;
++					WRITE_ONCE(*p, pte_mkneedsync(*p));
++				}
++			}
++		}
++		pte_unmap_unlock(pte, ptl);
++		if (v & _PAGE_PRESENT)
++			um_tlb_mark_sync(mm, run_start, run_end);
++	}
+ }
+ 
+ static void um_show_code(unsigned long ip)
+diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
+index 6078168..1b34908 100644
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -246,60 +246,208 @@ static long um_run_do(struct um_run *r)
+ 		      MAP_SHARED | MAP_FIXED | (r->len <= SZ_64K || !(r->len & ~PMD_MASK) ? MAP_POPULATE : 0), um_physmem_fd, r->phys);
+ }
+ 
++#define UM_EVICT_TARGET		8192L	/* host mappings to drop per step: keeps most of the working set hot */
++#define UM_EVICT_SMALL_RUN	16UL	/* pass 1 drops fragmented runs first; contiguous >= 64 KiB runs stay */
++
++struct um_evict_batch {
++	unsigned long run_from, run_to, run_phys;
++	int run_prot;
++	unsigned long u_from, u_to;
++	long pending, freed;
++};
++
++static void um_evict_unmap(struct um_evict_batch *b)
++{
++	if (b->u_to > b->u_from) {
++		if (!um_run_unmap(b->u_from, b->u_to))
++			b->freed += b->pending;
++		b->u_from = b->u_to = 0;
++		b->pending = 0;
++	}
++}
++
++static bool um_evict_end_run(struct um_evict_batch *b, long target, unsigned long max_run_pages)
++{
++	unsigned long pages;
++
++	if (b->run_to <= b->run_from)
++		return false;
++	pages = (b->run_to - b->run_from) >> PAGE_SHIFT;
++	if (!max_run_pages || pages < max_run_pages) {
++		if (b->u_to != b->run_from) {
++			um_evict_unmap(b);
++			b->u_from = b->run_from;
++		}
++		b->u_to = b->run_to;
++		b->pending++;
++	} else {
++		um_evict_unmap(b);
++	}
++	b->run_from = b->run_to = 0;
++	return target && b->freed + b->pending >= target;
++}
++
+ /*
+- * The host allows a process so many mappings (vm.max_map_count, 65,530), and guest pages that do not follow each other in
+- * memory take one each: a program of a few GiB under a memory limit comes there. For the guest the mappings are only a cache
+- * of the page tables: all of them go, and come back one by one when the program touches them (um_remap_page()).
++ * Drop guest-page host mappings in bounded slices from a rotating cursor so a process at host
++ * vm.max_map_count frees mapping slots without thrashing its full working set. Each cut lies at
++ * a physical discontinuity or unmapped page, so h_munmap() never splits a host mapping.
+  */
+-static long um_evict(struct mm_struct *mm)
++static long um_evict_some(struct mm_struct *mm, long target, unsigned long max_run_pages, bool include_huge,
++			  unsigned long *scanned)
+ {
+-	unsigned long addr, next, from = 0, to = 0;
+-	long n = 0;
+-
+-	for (addr = 0; addr < STACK_TOP; addr = next) {
+-		p4d_t p4d = READ_ONCE(*p4d_offset(pgd_offset(mm, addr), addr));
+-		pud_t pud;
+-		pmd_t pmd;
+-		pte_t *pte;
++	struct um_evict_batch b = { };
++	unsigned long start, cur, seg_end, addr, next;
++	int pass;
+ 
+-		next = pgd_addr_end(addr, STACK_TOP);
+-		if (!p4d_present(p4d))
+-			continue;
+-		pud = READ_ONCE(*pud_offset(&p4d, addr));
+-		next = pud_addr_end(addr, STACK_TOP);
+-		if (!pud_present(pud))
+-			continue;
+-		pmd = READ_ONCE(*pmd_offset(&pud, addr));
+-		next = pmd_addr_end(addr, STACK_TOP);
+-		if (!pmd_present(pmd) || (pmd_val(pmd) & _PAGE_PSE))	/* a huge page is one mapping: it stays */
+-			continue;
+-		for (pte = pte_offset_kernel(&pmd, addr); addr < next; addr += PAGE_SIZE, pte++) {
+-			if (!pte_present(READ_ONCE(*pte)))
++	if (!mm || READ_ONCE(mm->context.exec) || READ_ONCE(mm->context.dead))
++		return 0;
++	start = target ? READ_ONCE(mm->context.evict_addr) : 0;
++	if (start >= STACK_TOP)
++		start = 0;
++	start &= PAGE_MASK;
++	cur = start;
++
++	for (pass = 0; pass < 2 && *scanned < STACK_TOP; pass++) {
++		unsigned long seg_start = pass ? 0 : start;
++
++		seg_end = pass ? start : STACK_TOP;
++		for (addr = seg_start; addr < seg_end && *scanned < STACK_TOP; addr = next) {
++			p4d_t p4d = READ_ONCE(*p4d_offset(pgd_offset(mm, addr), addr));
++			pud_t pud;
++			pmd_t pmd;
++			pte_t *pte;
++
++			next = pgd_addr_end(addr, seg_end);
++			if (!p4d_present(p4d)) {
++				*scanned += next - addr;
++				cur = next;
++				continue;
++			}
++			pud = READ_ONCE(*pud_offset(&p4d, addr));
++			next = pud_addr_end(addr, seg_end);
++			if (!pud_present(pud)) {
++				*scanned += next - addr;
++				cur = next;
+ 				continue;
+-			if (addr != to) {
+-				if (to > from && !h_munmap(from, to - from))
+-					n++;
+-				from = addr;
+ 			}
+-			to = addr + PAGE_SIZE;
++			pmd = READ_ONCE(*pmd_offset(&pud, addr));
++			next = pmd_addr_end(addr, seg_end);
++			if (!pmd_present(pmd)) {
++				*scanned += next - addr;
++				cur = next;
++				continue;
++			}
++			if (pmd_val(pmd) & _PAGE_PSE) {
++				if (include_huge) {
++					if (um_evict_end_run(&b, target, max_run_pages)) {
++						cur = addr;
++						goto done;
++					}
++					um_evict_unmap(&b);
++					if (!um_run_unmap(addr, next))
++						b.freed++;
++				}
++				*scanned += next - addr;
++				cur = next;
++				if (target && b.freed + b.pending >= target)
++					goto done;
++				continue;
++			}
++			for (pte = pte_offset_kernel(&pmd, addr); addr < next; addr += PAGE_SIZE, pte++) {
++				unsigned long v = READ_ONCE(pte->pte);
++				int prot;
++
++				*scanned += PAGE_SIZE;
++				cur = addr + PAGE_SIZE;
++				if (!pte_present(__pte(v))) {
++					if (um_evict_end_run(&b, target, max_run_pages))
++						goto done;
++					continue;
++				}
++				prot = um_leaf_prot(v);
++				if (prot < 0) {
++					if (um_evict_end_run(&b, target, max_run_pages))
++						goto done;
++					continue;
++				}
++				if (b.run_to == addr && b.run_phys + (b.run_to - b.run_from) == (v & PAGE_MASK) &&
++				    b.run_prot == prot) {
++					b.run_to += PAGE_SIZE;
++					continue;
++				}
++				if (um_evict_end_run(&b, target, max_run_pages)) {
++					cur = addr;
++					goto done;
++				}
++				b.run_from = addr;
++				b.run_to = addr + PAGE_SIZE;
++				b.run_phys = v & PAGE_MASK;
++				b.run_prot = prot;
++			}
++			if (um_evict_end_run(&b, target, max_run_pages))
++				goto done;
+ 		}
++		if (um_evict_end_run(&b, target, max_run_pages))
++			goto done;
+ 	}
+-	if (to > from && !h_munmap(from, to - from))
+-		n++;
+-	return n;
++done:
++	um_evict_end_run(&b, 0, max_run_pages);
++	um_evict_unmap(&b);
++	WRITE_ONCE(mm->context.evict_addr, cur < STACK_TOP ? cur : 0);
++	return b.freed;
++}
++
++/*
++ * Advance eviction one step across three stages:
++ *   stage 0: bounded slices of fragmented runs (< 16 pages), keeping contiguous runs hot;
++ *   stage 1: full sweep of all non-huge guest pages;
++ *   stage 2: full sweep including 2 MiB huge guest pages.
++ * Returns the number of evicted mapping runs, or 0 when no guest mapping remains.
++ */
++static long um_evict_step(struct mm_struct *mm, int *stage, unsigned long *scanned)
++{
++	long n;
++
++	if (!mm)
++		return 0;
++	while (*stage == 0) {
++		if (*scanned >= STACK_TOP) {
++			*stage = 1;
++			*scanned = 0;
++			break;
++		}
++		n = um_evict_some(mm, UM_EVICT_TARGET, UM_EVICT_SMALL_RUN, false, scanned);
++		if (n > 0)
++			return n;
++	}
++	if (*stage == 1) {
++		*stage = 2;
++		*scanned = 0;
++		n = um_evict_some(mm, 0, 0, false, scanned);
++		if (n > 0)
++			return n;
++	}
++	if (*stage == 2) {
++		*stage = 3;
++		*scanned = 0;
++		return um_evict_some(mm, 0, 0, true, scanned);
++	}
++	return 0;
+ }
+ 
+ /*
+  * A call that changes the mappings of the process of mm. At vm.max_map_count the host refuses what needs one mapping more, also an munmap()
+- * in the middle of one: the mappings of guest pages make room, and the call comes again. The caller holds the lock of um_tlb_sync()
+- * (um_map_begin()): without it um_evict() could unmap private memory that has just taken the place of a guest page that it has seen.
++ * in the middle of one: the mappings of guest pages make room in stages, and the call comes again. The caller holds the lock of um_tlb_sync()
++ * (um_map_begin()): without it eviction could unmap private memory that has just taken the place of a guest page that it has seen.
+  */
+ long um_host_call_locked(struct mm_struct *mm, long nr, unsigned long a, unsigned long b, unsigned long c, unsigned long d,
+ 			 unsigned long e, unsigned long f)
+ {
++	unsigned long scanned = 0;
++	int stage = 0;
+ 	long ret = hsys(nr, a, b, c, d, e, f);
+ 
+-	if (unlikely(ret == -ENOMEM) && um_evict(mm))
++	while (unlikely(ret == -ENOMEM) && um_evict_step(mm, &stage, &scanned) > 0)
+ 		ret = hsys(nr, a, b, c, d, e, f);
+ 	return ret;
+ }
+@@ -353,13 +501,15 @@ void um_mm_refused(struct mm_struct *mm, long err)
+ 
+ static void um_run_flush(struct um_run *r)
+ {
++	unsigned long scanned = 0;
++	int stage = 0;
+ 	long ret;
+ 
+ 	if (!r->len)
+ 		return;
+ 	um_seg_note(um_this_vcpu()->ht->hp, r->virt, r->virt + r->len, r->prot < 0 ? 0 : UM_SEG_GUEST, r->prot, 0, 0);
+ 	ret = um_run_do(r);
+-	if (unlikely(ret == -ENOMEM) && um_evict(r->mm))
++	while (unlikely(ret == -ENOMEM) && um_evict_step(r->mm, &stage, &scanned) > 0)
+ 		ret = um_run_do(r);
+ 	if (ret < 0 && ret > -4096)
+ 		r->err = ret;
+@@ -379,7 +529,7 @@ static void um_run_add(struct um_run *r, unsigned long virt, unsigned long len,
+ 	r->prot = prot;
+ }
+ 
+-static int um_leaf_prot(unsigned long v)
++int um_leaf_prot(unsigned long v)
+ {
+ 	int prot;
+ 
