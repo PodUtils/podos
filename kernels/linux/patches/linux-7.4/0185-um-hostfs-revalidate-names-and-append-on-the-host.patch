@@ -1,0 +1,606 @@
+Subject: [PATCH] um: hostfs: revalidate names and append on the host
+
+Fix remaining hostfs identity, revalidation, and concurrent O_APPEND defects
+(T-270, T-273, T-274):
+
+- Add hostfs_d_revalidate() for regular files so stat(), access(), and O_PATH
+  opens see a replacement file after a host rename while the old file stays
+  open (T-273). Directories and negative dentries stay fast in RCU walk.
+  Transient stat errors propagate instead of dropping valid dentries.
+- In hostfs_first_fd(), propagate stat_fd() errors and reject identity
+  mismatches with -ESTALE. Capture pre-open stat on pinned /proc/self/fd opens
+  so host overlay copy-up keeps the inode valid.
+- In hostfs_open(), propagate stat_fd() and hostfs_named() errors instead of
+  granting success on failure.
+- In reopen_file(), detect readlink truncation, resolve linked files beneath
+  the share root via open_file_or_dir_stat(), and verify device and inode.
+- In hostfs_refresh(), skip page invalidation when a stat answer is already
+  obsolete.
+- For O_APPEND writes, lazily open a host O_APPEND write-only descriptor
+  (hi->append_fd), propagate all errors (never falling back to pwritev), issue
+  one atomic writev() per call up to 1 MiB on a host thread, flush dirty mapped
+  pages first, and record this FD's own post-write position via lseek64(SEEK_CUR).
+
+Reproducer: kernels/linux/boot/hostwrite.sh (edges, names, append).
+---
+--- a/fs/hostfs/hostfs.h
++++ b/fs/hostfs/hostfs.h
+@@ -53,8 +53,12 @@
+ extern int access_file(int root, char *path, int r, int w, int x);
+ extern int access_open(int fd, int r, int w, int x);
+ extern int reopen_file(int root, int fd, int w, int append, int special);
++extern int open_append_fd(int fd, int special);
+ extern int open_file(int root, char *path, int r, int w, int append,
+ 		     int special);
++extern int open_file_pinned(int root, char *path, int r, int w, int append,
++			    int special, struct hostfs_stat *before,
++			    int *pinned);
+ extern void *open_dir(int root, char *path, int *err_out);
+ extern void seek_dir(void *stream, unsigned long long pos);
+ extern char *read_dir(void *stream, unsigned long long *pos_out,
+@@ -65,6 +69,8 @@
+ extern void close_dir(void *stream);
+ extern int read_file(int fd, unsigned long long *offset, char *buf, int len);
+ extern int write_pieces(int fd, unsigned long long *offset, void *pieces, int n);
++extern int write_pieces_append(int fd, unsigned long long *offset, void *pieces,
++			       int n, int append, long long *end_size);
+ extern int write_file(int fd, unsigned long long *offset, const char *buf,
+ 		      int len);
+ extern int lseek_file(int fd, long long offset, int whence);
+--- a/fs/hostfs/hostfs_user.c
++++ b/fs/hostfs/hostfs_user.c
+@@ -156,19 +156,32 @@
+  * now, and there the open alone can act: look first, then open what was seen.
+  * A host with no /proc leaves a moment between the two.
+  */
+-static int open_file_or_dir(int root, const char *path, int flags, int special)
++static int open_file_or_dir_stat(int root, const char *path, int flags,
++				 int special, struct hostfs_stat *before,
++				 int *pinned)
+ {
+ 	int seen = beneath(root, path, O_PATH), fd, err;
+ 	char self[32];
+ 
++	if (pinned)
++		*pinned = 0;
+ 	if (seen < 0)
+ 		return seen;
+ 	fd = may_open(seen, flags, special);
+ 	if (!fd && have_proc) {
++		if (before) {
++			err = stat_fd(seen, before);
++			if (err) {
++				close(seen);
++				return err;
++			}
++		}
+ 		self_path(self, sizeof(self), seen);
+ 		fd = open64(self, flags | O_NOCTTY | O_CLOEXEC);
+ 		if (fd < 0)
+ 			fd = -errno;
++		else if (pinned)
++			*pinned = 1;
+ 	} else if (!fd) {
+ 		fd = beneath(root, path, flags | O_NONBLOCK | O_NOCTTY);
+ 		err = fd < 0 ? 0 : may_open(fd, flags, special);
+@@ -181,6 +194,11 @@
+ 	return fd;
+ }
+ 
++static int open_file_or_dir(int root, const char *path, int flags, int special)
++{
++	return open_file_or_dir_stat(root, path, flags, special, NULL, NULL);
++}
++
+ /* The directory of a share. Its path has no symbolic link. */
+ int open_share(const char *path)
+ {
+@@ -406,44 +424,70 @@
+ 	return err;
+ }
+ 
+-/* Is the file at a place below the share? The host can have moved it out. */
+-static int is_below(int root, int fd)
+-{
+-	char self[32], *at = uml_kmalloc(2 * PATH_MAX, UM_GFP_KERNEL), *top = at + PATH_MAX;
+-	int n, m, ret = 0;
+-
+-	if (!at)
+-		return 0;
+-	self_path(self, sizeof(self), fd);
+-	n = readlink(self, at, PATH_MAX);
+-	self_path(self, sizeof(self), root);
+-	m = readlink(self, top, PATH_MAX);
+-	if (n > 0 && m > 0)
+-		ret = m == 1 || (n > m && !memcmp(at, top, m) && at[m] == '/');
+-	kfree(at);
+-	return ret;
+-}
+-
+ /*
+- * An open file one time more, to write too: with its name gone, or given to another file. One that the host has moved out of the share stays open as it
+- * is, and the guest gets no more of it.
++ * Reopen an open file beneath the share. For a linked file, derive its relative
++ * path under the share root, open through beneath(), and verify device and inode.
+  */
+ int reopen_file(int root, int fd, int w, int append, int special)
+ {
+ 	int flags = (w ? O_RDWR : O_RDONLY) | (append ? O_APPEND : 0), err = may_open(fd, flags, special), new;
+-	struct stat64 st;
++	struct stat64 st, nst;
+ 	char self[32];
+ 
+ 	if (err)
+ 		return err;
+-	if (!have_proc || fstat64(fd, &st) < 0 || (st.st_nlink && !is_below(root, fd)))
++	if (!have_proc || fstat64(fd, &st) < 0)
+ 		return -ESTALE;
++	if (st.st_nlink) {
++		char *at = uml_kmalloc(2 * PATH_MAX, UM_GFP_KERNEL), *top, *rel = NULL;
++		ssize_t n, m;
++
++		if (!at)
++			return -ENOMEM;
++		top = at + PATH_MAX;
++		self_path(self, sizeof(self), fd);
++		n = readlink(self, at, PATH_MAX);
++		self_path(self, sizeof(self), root);
++		m = readlink(self, top, PATH_MAX);
++		if (n > 0 && n < PATH_MAX && m > 0 && m < PATH_MAX) {
++			at[n] = '\0';
++			if (m == 1 && top[0] == '/')
++				rel = at[0] == '/' ? at + 1 : at;
++			else if (n > m && !memcmp(at, top, m) && at[m] == '/')
++				rel = at + m + 1;
++		}
++		new = rel ? open_file_or_dir_stat(root, rel, flags, special, NULL, NULL) : -ESTALE;
++		kfree(at);
++		if (new < 0)
++			return (new == -ENOENT || new == -ENOTDIR || new == -EXDEV) ? -ESTALE : new;
++		if (fstat64(new, &nst) < 0 || nst.st_dev != st.st_dev || nst.st_ino != st.st_ino) {
++			close(new);
++			return -ESTALE;
++		}
++		return new;
++	}
+ 	self_path(self, sizeof(self), fd);
+ 	new = open64(self, flags | O_NOCTTY | O_CLOEXEC);
+ 	return new < 0 ? -errno : new;
+ }
+ 
+-int open_file(int root, char *path, int r, int w, int append, int special)
++/* Open an O_APPEND write-only descriptor to the same open host file. */
++int open_append_fd(int fd, int special)
++{
++	int flags = O_WRONLY | O_APPEND, err = may_open(fd, flags, special), new;
++	char self[32];
++
++	if (err)
++		return err;
++	if (!have_proc)
++		return -ENOSYS;
++	self_path(self, sizeof(self), fd);
++	new = open64(self, flags | O_NOCTTY | O_CLOEXEC);
++	return new < 0 ? -errno : new;
++}
++
++int open_file_pinned(int root, char *path, int r, int w, int append,
++		     int special, struct hostfs_stat *before, int *pinned)
+ {
+ 	int mode = 0;
+ 
+@@ -457,7 +501,12 @@
+ 
+ 	if (append)
+ 		mode |= O_APPEND;
+-	return open_file_or_dir(root, path, mode, special);
++	return open_file_or_dir_stat(root, path, mode, special, before, pinned);
++}
++
++int open_file(int root, char *path, int r, int w, int append, int special)
++{
++	return open_file_pinned(root, path, r, w, append, special, NULL, NULL);
+ }
+ 
+ void *open_dir(int root, char *path, int *err_out)
+@@ -514,18 +563,24 @@
+ }
+ 
+ /* An array of struct iovec, which it changes. How much the host took, or its error when that is nothing. */
+-int write_pieces(int fd, unsigned long long *offset, void *pieces, int n)
++int write_pieces_append(int fd, unsigned long long *offset, void *pieces,
++			int n, int append, long long *end_size)
+ {
+ 	struct iovec *v = pieces;
+ 	int done = 0;
+ 
++	if (end_size)
++		*end_size = -1;
+ 	while (n) {
+-		ssize_t r = pwritev(fd, v, n, *offset);
++		ssize_t r = append ? writev(fd, v, n) : pwritev(fd, v, n, *offset);
+ 
+ 		if (r < 0 && errno == EINTR)
+ 			continue;
+-		if (r <= 0)
+-			return done ? done : r ? -errno : -EIO;
++		if (r <= 0) {
++			if (done)
++				break;
++			return r ? -errno : -EIO;
++		}
+ 		*offset += r;
+ 		done += r;
+ 		for (; n && r >= (ssize_t)v->iov_len; v++, n--)
+@@ -535,9 +590,21 @@
+ 			v->iov_len -= r;
+ 		}
+ 	}
++	if (done && append && end_size) {
++		/* Use this FD's own post-write position, not concurrent host appends. */
++		off64_t pos = lseek64(fd, 0, SEEK_CUR);
++
++		if (pos >= 0)
++			*end_size = pos;
++	}
+ 	return done;
+ }
+ 
++int write_pieces(int fd, unsigned long long *offset, void *pieces, int n)
++{
++	return write_pieces_append(fd, offset, pieces, n, 0, NULL);
++}
++
+ int write_file(int fd, unsigned long long *offset, const char *buf, int len)
+ {
+ 	int n;
+--- a/fs/hostfs/hostfs_user_exp.c
++++ b/fs/hostfs/hostfs_user_exp.c
+@@ -10,6 +10,9 @@
+ EXPORT_SYMBOL_GPL(stat_file);
+ EXPORT_SYMBOL_GPL(access_file);
+ EXPORT_SYMBOL_GPL(open_file);
++EXPORT_SYMBOL_GPL(open_file_pinned);
++EXPORT_SYMBOL_GPL(write_pieces_append);
++EXPORT_SYMBOL_GPL(open_append_fd);
+ EXPORT_SYMBOL_GPL(open_dir);
+ EXPORT_SYMBOL_GPL(seek_dir);
+ EXPORT_SYMBOL_GPL(read_dir);
+--- a/fs/hostfs/hostfs_kern.c
++++ b/fs/hostfs/hostfs_kern.c
+@@ -53,6 +53,7 @@
+ 
+ struct hostfs_inode_info {
+ 	int fd;
++	int append_fd;
+ 	fmode_t mode;
+ 	struct inode vfs_inode;
+ 	struct mutex open_mutex;
+@@ -373,6 +374,7 @@
+ 	if (hi == NULL)
+ 		return NULL;
+ 	hi->fd = -1;
++	hi->append_fd = -1;
+ 	hi->mode = 0;
+ 	hi->dev = 0;
+ 	inode_init_once(&hi->vfs_inode);
+@@ -386,6 +388,10 @@
+ {
+ 	truncate_inode_pages_final(&inode->i_data);
+ 	clear_inode(inode);
++	if (HOSTFS_I(inode)->append_fd != -1) {
++		close_file(&HOSTFS_I(inode)->append_fd);
++		HOSTFS_I(inode)->append_fd = -1;
++	}
+ 	if (HOSTFS_I(inode)->fd != -1) {
+ 		close_file(&HOSTFS_I(inode)->fd);
+ 		HOSTFS_I(inode)->fd = -1;
+@@ -487,9 +493,7 @@
+ 	hostfs_inode_update(inode, st);
+ }
+ 
+-/* What has the name now: this file, another one, or nothing? Without an answer nobody says that it is another one. */
+-enum { HOSTFS_THIS, HOSTFS_OTHER, HOSTFS_GONE };
+-
++/* Return 0 if dentry still names st, -ESTALE if replaced or gone, or errno. */
+ static int hostfs_named(struct inode *inode, struct dentry *dentry, const struct hostfs_stat *st)
+ {
+ 	char *name = dentry_name(dentry);
+@@ -497,30 +501,32 @@
+ 	int err;
+ 
+ 	if (!name)
+-		return HOSTFS_THIS;
++		return -ENOMEM;
+ 	err = stat_file(host_root(inode->i_sb), name, &now);
+ 	__putname(name);
+ 	if (err)
+-		return err == -ENOENT || err == -ENOTDIR ? HOSTFS_GONE : HOSTFS_THIS;
+-	return now.ino == st->ino && now.dev.maj == st->dev.maj && now.dev.min == st->dev.min ? HOSTFS_THIS : HOSTFS_OTHER;
++		return (err == -ENOENT || err == -ENOTDIR) ? -ESTALE : err;
++	return (now.ino == st->ino && now.dev.maj == st->dev.maj && now.dev.min == st->dev.min) ? 0 : -ESTALE;
+ }
+ 
+ /*
+- * The first FD of an inode. The host can have changed the file since the look at its name: this one counts, with its length. Or it has put another file
+- * there: that one gets an inode of its own. ALONE: nobody can look the name up again, so this inode takes what is there. On some file systems of the host
+- * a file has a new number at each look. There the name gives a third one.
++ * Install the first FD on an inode. Verify identity against the inode (or the
++ * pre-open stat on pinned proc opens for host overlay copy-up).
+  */
+-static int hostfs_first_fd(struct inode *inode, struct dentry *dentry, int fd, fmode_t mode, bool alone)
++static int hostfs_first_fd(struct inode *inode, int fd, fmode_t mode, bool alone,
++			   const struct hostfs_stat *before, int pinned)
+ {
+ 	struct hostfs_inode_info *hi = HOSTFS_I(inode);
+ 	struct hostfs_stat st;
+ 	unsigned int seq, ask = hostfs_ask(inode, &seq);
++	int err;
+ 
+-	if (!stat_fd(fd, &st)) {
+-		if (!alone && !hostfs_inode_test(inode, &st) && hostfs_named(inode, dentry, &st) != HOSTFS_OTHER)
+-			return -ESTALE;
+-		hostfs_told(inode, &st, ask, seq);
+-	}
++	err = stat_fd(fd, &st);
++	if (err)
++		return err;
++	if (!alone && !hostfs_inode_test(inode, &st) && !(pinned && before && hostfs_inode_test(inode, (void *)before)))
++		return -ESTALE;
++	hostfs_told(inode, &st, ask, seq);
+ 	hi->fd = fd;
+ 	hi->mode = mode;
+ 	return 0;
+@@ -530,27 +536,33 @@
+ {
+ 	struct dentry *dentry = file_dentry(file);
+ 	bool lost, alone = d_unhashed(dentry) || dentry == file->f_path.mnt->mnt_root;	/* no name to look up */
++	struct hostfs_stat before;
+ 	char *name;
+ 	fmode_t mode;
+-	int err;
++	int err, pinned = 0;
+ 	int r, w, fd;
+ 
+ 	mode = file->f_mode & (FMODE_READ | FMODE_WRITE);
+ 	if ((mode & HOSTFS_I(ino)->mode) == mode) {
+ 		struct hostfs_stat st;
+ 
+-		/* The file that is open here, or the one that the host has under this name now? As below. A file that this open has made is the one. */
+-		if (!mode || !S_ISREG(ino->i_mode) || alone || (file->f_mode & FMODE_CREATED) || stat_fd(HOSTFS_I(ino)->fd, &st) ||
+-		    hostfs_named(ino, dentry, &st) == HOSTFS_THIS)
++		/* The file that is open here, or the one that the host has under this name now? A file that this open has made is the one. */
++		if (!mode || !S_ISREG(ino->i_mode) || alone || (file->f_mode & FMODE_CREATED))
+ 			return 0;
+-		d_drop(dentry);
+-		return -ESTALE;
++		err = stat_fd(HOSTFS_I(ino)->fd, &st);
++		if (err)
++			return err;
++		err = hostfs_named(ino, dentry, &st);
++		if (err == -ESTALE)
++			d_drop(dentry);
++		return err;
+ 	}
+ 
+ 	mode |= HOSTFS_I(ino)->mode;
+ 
+ retry:
+ 	r = w = 0;
++	pinned = 0;
+ 
+ 	if (mode & FMODE_READ)
+ 		r = 1;
+@@ -570,8 +582,8 @@
+ 		name = dentry_name(dentry);
+ 		if (name == NULL)
+ 			return -ENOMEM;
+-		fd = open_file(host_root(ino->i_sb), name, r, w, HOSTFS_SB(ino->i_sb)->append,
+-			       HOSTFS_SB(ino->i_sb)->special);
++		fd = open_file_pinned(host_root(ino->i_sb), name, r, w, HOSTFS_SB(ino->i_sb)->append,
++				      HOSTFS_SB(ino->i_sb)->special, &before, &pinned);
+ 		__putname(name);
+ 	}
+ 	if (fd < 0)
+@@ -601,7 +613,7 @@
+ 		goto retry;
+ 	}
+ 	if (HOSTFS_I(ino)->fd == -1) {
+-		err = hostfs_first_fd(ino, dentry, fd, mode, alone);
++		err = hostfs_first_fd(ino, fd, mode, alone, &before, pinned);
+ 		if (err) {
+ 			mutex_unlock(&HOSTFS_I(ino)->open_mutex);
+ 			close_file(&fd);
+@@ -694,7 +706,8 @@
+ 	size_t len;
+ 	struct folio **of;
+ 	struct kvec *v;
+-	int fd, ret;
++	int fd, ret, append;
++	long long end_size;
+ 	struct folio *one_of;
+ 	struct kvec one_v;
+ };
+@@ -731,7 +744,7 @@
+ 	struct hostfs_run *r = arg;
+ 	unsigned long long pos = r->pos;
+ 
+-	r->ret = write_pieces(r->fd, &pos, r->v, r->n);
++	r->ret = write_pieces_append(r->fd, &pos, r->v, r->n, r->append, &r->end_size);
+ }
+ 
+ /* The file has these bytes, and is as long as that at least. What the host has said about it before this is old: hostfs_refresh(). */
+@@ -826,6 +839,87 @@
+  * The bytes of a write() go to the host before it returns, and only these bytes: the host may use the file too. The pages in the cache get them on
+  * the way. They stay locked until the host has them.
+  */
++static int hostfs_get_append_fd(struct inode *inode)
++{
++	struct hostfs_inode_info *hi = HOSTFS_I(inode);
++	int afd;
++
++	if (HOSTFS_SB(inode->i_sb)->append)
++		return hi->fd;
++	afd = READ_ONCE(hi->append_fd);
++	if (afd != -1)
++		return afd;
++	mutex_lock(&hi->open_mutex);
++	afd = hi->append_fd;
++	if (afd == -1 && hi->fd != -1) {
++		afd = open_append_fd(hi->fd, HOSTFS_SB(inode->i_sb)->special);
++		if (afd >= 0)
++			WRITE_ONCE(hi->append_fd, afd);
++	}
++	mutex_unlock(&hi->open_mutex);
++	return afd;
++}
++
++static ssize_t hostfs_perform_append(struct kiocb *iocb, struct iov_iter *from)
++{
++	struct address_space *mapping = iocb->ki_filp->f_mapping;
++	struct inode *inode = mapping->host;
++	int afd = hostfs_get_append_fd(inode);
++	ssize_t written = 0, err = 0;
++	size_t cap = min_t(size_t, iov_iter_count(from), HOSTFS_PIECES * PAGE_SIZE);
++	char *buf;
++
++	if (afd < 0)
++		return afd;
++	if (mapping->nrpages) {
++		err = filemap_write_and_wait(mapping);
++		if (err)
++			return err;
++	}
++	buf = kvmalloc(cap, GFP_KERNEL_ACCOUNT);
++	if (!buf)
++		return -ENOMEM;
++	/* Single atomic host writev up to 1 MiB so concurrent host records never interleave mid-call. */
++	if (iov_iter_count(from)) {
++		size_t want = min_t(size_t, iov_iter_count(from), cap), copied;
++		struct hostfs_run r = { .fd = afd, .append = 1, .pos = iocb->ki_pos, .end_size = -1 };
++		struct kvec v;
++
++		if (fatal_signal_pending(current)) {
++			err = -EINTR;
++		} else {
++			copied = copy_from_iter(buf, want, from);
++			if (!copied) {
++				err = -EFAULT;
++			} else {
++				v = (struct kvec){ .iov_base = buf, .iov_len = copied };
++				r.v = &v;
++				r.n = 1;
++				r.len = copied;
++				um_host_run(hostfs_do_write, &r, r.len <= HOSTFS_QUICK);
++				if (r.ret != (int)r.len) {
++					iov_iter_revert(from, r.len - max(r.ret, 0));
++					err = r.ret < 0 ? r.ret : -EIO;
++				}
++				if (r.ret > 0) {
++					loff_t new_end = r.end_size >= 0 ? r.end_size : (iocb->ki_pos + r.ret);
++
++					written = r.ret;
++					if (mapping->nrpages) {
++						loff_t from_pos = new_end >= r.ret ? new_end - r.ret : 0;
++
++						invalidate_inode_pages2_range(mapping, from_pos >> PAGE_SHIFT, -1);
++					}
++					hostfs_changed(inode, new_end);
++					iocb->ki_pos = new_end;
++				}
++			}
++		}
++	}
++	kvfree(buf);
++	return written ?: err;
++}
++
+ static ssize_t hostfs_perform_write(struct kiocb *iocb, struct iov_iter *from)
+ {
+ 	struct address_space *mapping = iocb->ki_filp->f_mapping;
+@@ -835,6 +929,9 @@
+ 	ssize_t written = 0, err = 0;
+ 	struct hostfs_run r;
+ 
++	if ((iocb->ki_flags & IOCB_APPEND) || HOSTFS_SB(inode->i_sb)->append)
++		return hostfs_perform_append(iocb, from);
++
+ 	hostfs_run_init(&r, DIV_ROUND_UP(offset_in_page(iocb->ki_pos) + min_t(size_t, iov_iter_count(from), HOSTFS_PIECES * PAGE_SIZE), PAGE_SIZE),
+ 			GFP_KERNEL);
+ 	r.fd = HOSTFS_I(inode)->fd;
+@@ -998,12 +1095,15 @@
+  */
+ static void hostfs_refresh(struct inode *inode, int root, char *name)
+ {
++	struct hostfs_inode_info *hi = HOSTFS_I(inode);
+ 	loff_t size = i_size_read(inode);
+ 	struct hostfs_stat st;
+ 	unsigned int seq, ask = hostfs_ask(inode, &seq);
+ 
+ 	if (stat_file(root, name, &st) || !hostfs_inode_test(inode, &st))
+ 		return;
++	if (READ_ONCE(hi->seq) != seq || (int)(ask - READ_ONCE(hi->told)) < 0)
++		return;
+ 	/*
+ 	 * Another length: the page at the old end has zeros behind it, and the host has bytes there now. Or the pages behind the new end would come back
+ 	 * when the file grows again. Pages with something for the host stay.
+@@ -1063,7 +1163,7 @@
+ 	}
+ 
+ 	mutex_lock(&HOSTFS_I(inode)->open_mutex);
+-	if (HOSTFS_I(inode)->fd == -1 && !hostfs_first_fd(inode, dentry, fd, FMODE_READ | FMODE_WRITE, true))
++	if (HOSTFS_I(inode)->fd == -1 && !hostfs_first_fd(inode, fd, FMODE_READ | FMODE_WRITE, true, NULL, 0))
+ 		fd = -1;
+ 	mutex_unlock(&HOSTFS_I(inode)->open_mutex);
+ 	/* The host has the file already, and it is open here. */
+@@ -1518,6 +1618,42 @@
+ 	.get_link	= hostfs_get_link,
+ };
+ 
++/* Check that a cached regular-file dentry still refers to the same host file. */
++static int hostfs_d_revalidate(struct inode *dir, const struct qstr *qname,
++			       struct dentry *dentry, unsigned int flags)
++{
++	struct inode *inode;
++	struct hostfs_stat st, open_st;
++	char *name;
++	int err, fd;
++
++	if (flags & LOOKUP_RCU) {
++		inode = d_inode_rcu(dentry);
++		return (!inode || !S_ISREG(inode->i_mode)) ? 1 : -ECHILD;
++	}
++	inode = d_inode(dentry);
++	if (!inode || !S_ISREG(inode->i_mode) || d_unhashed(dentry) || IS_ROOT(dentry))
++		return 1;
++	name = dentry_name(dentry);
++	if (!name)
++		return -ENOMEM;
++	err = stat_file(host_root(inode->i_sb), name, &st);
++	__putname(name);
++	if (err)
++		return (err == -ENOENT || err == -ENOTDIR || err == -ESTALE) ? 0 : err;
++	if (hostfs_inode_test(inode, &st))
++		return 1;
++	fd = READ_ONCE(HOSTFS_I(inode)->fd);
++	if (fd != -1 && !stat_fd(fd, &open_st) &&
++	    st.ino == open_st.ino && st.dev.maj == open_st.dev.maj && st.dev.min == open_st.dev.min)
++		return 1;
++	return 0;
++}
++
++static const struct dentry_operations hostfs_dops = {
++	.d_revalidate	= hostfs_d_revalidate,
++};
++
+ static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
+ {
+ 	struct inode *root_inode;
+@@ -1529,6 +1665,7 @@
+ 	sb->s_op = &hostfs_sbops;
+ 	sb->s_xattr = hostfs_xattrs;
+ 	sb->s_d_flags = DCACHE_DONTCACHE;
++	set_default_d_op(sb, &hostfs_dops);
+ 	sb->s_maxbytes = MAX_LFS_FILESIZE;
+ 	sb->s_time_gran = 1;
+ 	err = super_setup_bdi(sb);

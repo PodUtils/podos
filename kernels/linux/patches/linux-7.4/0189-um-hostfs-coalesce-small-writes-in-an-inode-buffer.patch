@@ -1,0 +1,772 @@
+Subject: [PATCH] um: hostfs: coalesce small writes in an inode buffer
+
+Small 4 KiB writes on hostfs waited for a host thread on every call after
+patch 0140, cutting throughput roughly in half (T-230).
+
+Coalesce sequential non-append writes in a lazy GFP_KERNEL_ACCOUNT per-inode
+512 KiB staging buffer, flushed to a host thread via um_host_run() when full,
+after 20 ms, or at any consistency barrier (close, fsync, sync, read_iter,
+splice_read, mmap_prepare, lseek SEEK_END, setattr, rename, link, eviction,
+reboot, or mconsole halt/reboot).
+
+- Lock ordering & coherency: folio waits/invalidation and user pre-faulting run
+  before buf_lock; copy_from_iter runs with pagefault_disable(); read_folio
+  never acquires buf_lock; post-flush invalidation increments hi->buf_inv before
+  clearing buf_len and readers wait on buf_inv until invalidation completes.
+- O_APPEND writes bypass the buffer and go directly through hi->append_fd
+  (O_APPEND + writev + lseek64 SEEK_CUR) for exact host-assigned offsets.
+- Call C8 holds: write flushes and post-error stat_fd() run on host threads.
+- Sticky buf_err blocks rename(), link(), and setattr() until fsync() or a
+  subsequent direct write checks and clears it atomically under buf_lock.
+- Short full-buffer writes revert the unaccepted iterator tail and ki_pos.
+- Global hostfs_staged_inodes counter + wait_var_event() in hostfs_sync_all()
+  drains all staged and I_FREEING eviction flushes on shutdown.
+- mconsole_before_end is built-in only (!MODULE) with READ_ONCE/WRITE_ONCE;
+  module init/exit registers mconsole/reboot after register_filesystem().
+
+Reproducer: kernels/linux/boot/hostwrite.sh and kernels/linux/boot/hostjob.sh.
+---
+--- a/arch/um/drivers/mconsole_kern.h
++++ b/arch/um/drivers/mconsole_kern.h
+@@ -40,6 +40,7 @@
+ #ifdef CONFIG_MCONSOLE
+ 
+ extern void mconsole_register_dev(struct mc_device *new);
++extern void (*mconsole_before_end)(void);
+ 
+ #else
+ 
+--- a/arch/um/drivers/mconsole_kern.c
++++ b/arch/um/drivers/mconsole_kern.c
+@@ -201,15 +201,25 @@
+ 	mconsole_reply(req, UML_MCONSOLE_HELPTEXT, 0, 0);
+ }
+ 
++void (*mconsole_before_end)(void);
++
+ void mconsole_halt(struct mc_request *req)
+ {
++	void (*fn)(void) = READ_ONCE(mconsole_before_end);
++
+ 	mconsole_reply(req, "", 0, 0);
++	if (fn)
++		fn();
+ 	machine_halt();
+ }
+ 
+ void mconsole_reboot(struct mc_request *req)
+ {
++	void (*fn)(void) = READ_ONCE(mconsole_before_end);
++
+ 	mconsole_reply(req, "", 0, 0);
++	if (fn)
++		fn();
+ 	machine_restart(NULL);
+ }
+ 
+--- a/fs/hostfs/hostfs_kern.c
++++ b/fs/hostfs/hostfs_kern.c
+@@ -6,8 +6,12 @@
+  * 2003-02-10 Petr Baudis <pasky@ucw.cz>
+  */
+ 
++#include <linux/delay.h>
+ #include <linux/fs.h>
+ #include <linux/magic.h>
++#include <linux/reboot.h>
++#include <linux/wait_bit.h>
++#include <linux/workqueue.h>
+ #include <linux/module.h>
+ #include <linux/mm.h>
+ #include <linux/pagemap.h>
+@@ -41,6 +45,7 @@
+ 	int fd;		/* -1: the host has no such directory (yet) */
+ 	bool append;	/* a file only gets longer, and no name goes away */
+ 	bool special;	/* device nodes and setuid files are permitted */
++	bool through;	/* a write() returns when the host has the bytes */
+ };
+ 
+ struct hostfs_fs_info {
+@@ -49,6 +54,8 @@
+ 	int root;	/* the directory of the share, or -1 */
+ 	bool append;
+ 	bool special;
++	bool through;
++	unsigned long direct_until;
+ };
+ 
+ struct hostfs_inode_info {
+@@ -60,6 +67,14 @@
+ 	struct rw_semaphore cut;	/* read: a write-back is on its way to the host; write: the length of the file changes */
+ 	unsigned int seq;		/* counts what the guest has done to the length or the bytes; under i_lock */
+ 	unsigned int asked, told;	/* counts the questions to the host; the one whose answer is here. Under i_lock */
++	struct mutex buf_lock;
++	char *buf;
++	loff_t buf_pos;
++	size_t buf_len;
++	int buf_err;
++	atomic_t buf_inv;
++	bool buf_armed;
++	struct delayed_work buf_work;
+ 	dev_t dev;
+ 	struct hostfs_timespec btime;
+ };
+@@ -128,8 +143,10 @@
+ 			share->append = true;
+ 		else if (!strcmp(flag, "special"))
+ 			share->special = true;
++		else if (!strcmp(flag, "writethrough"))
++			share->through = true;
+ 		else
+-			return "the flags are append and special";
++			return "the flags are append, special and writethrough";
+ 	}
+ 	return NULL;
+ }
+@@ -366,6 +383,17 @@
+ 	return 0;
+ }
+ 
++static void hostfs_buf_work_fn(struct work_struct *work);
++static int hostfs_flush_buf_opt(struct inode *inode, bool quick, bool clear_err);
++static inline int hostfs_flush_buf(struct inode *inode, bool quick)
++{
++	return hostfs_flush_buf_opt(inode, quick, false);
++}
++static struct workqueue_struct *hostfs_wq;
++static bool hostfs_ending;
++static DECLARE_RWSEM(hostfs_write_sem);
++static atomic_t hostfs_staged_inodes = ATOMIC_INIT(0);
++
+ static struct inode *hostfs_alloc_inode(struct super_block *sb)
+ {
+ 	struct hostfs_inode_info *hi;
+@@ -381,11 +409,27 @@
+ 	mutex_init(&hi->open_mutex);
+ 	init_rwsem(&hi->cut);
+ 	hi->seq = hi->asked = hi->told = 0;
++	mutex_init(&hi->buf_lock);
++	hi->buf = NULL;
++	hi->buf_pos = 0;
++	hi->buf_len = 0;
++	hi->buf_err = 0;
++	atomic_set(&hi->buf_inv, 0);
++	hi->buf_armed = false;
++	INIT_DELAYED_WORK(&hi->buf_work, hostfs_buf_work_fn);
+ 	return &hi->vfs_inode;
+ }
+ 
+ static void hostfs_evict_inode(struct inode *inode)
+ {
++	struct hostfs_inode_info *hi = HOSTFS_I(inode);
++
++	cancel_delayed_work_sync(&hi->buf_work);
++	down_read(&hostfs_write_sem);
++	hostfs_flush_buf(inode, true);
++	up_read(&hostfs_write_sem);
++	kvfree(hi->buf);
++	hi->buf = NULL;
+ 	truncate_inode_pages_final(&inode->i_data);
+ 	clear_inode(inode);
+ 	if (HOSTFS_I(inode)->append_fd != -1) {
+@@ -414,16 +458,48 @@
+ 		seq_puts(seq, ",append");
+ 	if (fsi->special)
+ 		seq_puts(seq, ",special");
++	if (fsi->through)
++		seq_puts(seq, ",writethrough");
+ 
+ 	return 0;
+ }
+ 
++static int hostfs_sync_fs(struct super_block *sb, int wait)
++{
++	struct inode *inode, *old_inode = NULL;
++	int err = 0, one;
++
++	spin_lock(&sb->s_inode_list_lock);
++	list_for_each_entry(inode, &sb->s_inodes, i_sb_list) {
++		spin_lock(&inode->i_lock);
++		if ((inode_state_read(inode) & (I_FREEING | I_WILL_FREE | I_NEW)) ||
++		    !S_ISREG(inode->i_mode) ||
++		    (!READ_ONCE(HOSTFS_I(inode)->buf_len) && !READ_ONCE(HOSTFS_I(inode)->buf_err))) {
++			spin_unlock(&inode->i_lock);
++			continue;
++		}
++		__iget(inode);
++		spin_unlock(&inode->i_lock);
++		spin_unlock(&sb->s_inode_list_lock);
++		iput(old_inode);
++		one = hostfs_flush_buf(inode, wait);
++		if (one && !err)
++			err = one;
++		old_inode = inode;
++		spin_lock(&sb->s_inode_list_lock);
++	}
++	spin_unlock(&sb->s_inode_list_lock);
++	iput(old_inode);
++	return err;
++}
++
+ static const struct super_operations hostfs_sbops = {
+ 	.alloc_inode	= hostfs_alloc_inode,
+ 	.free_inode	= hostfs_free_inode,
+ 	.drop_inode	= inode_just_drop,
+ 	.evict_inode	= hostfs_evict_inode,
+ 	.statfs		= hostfs_statfs,
++	.sync_fs	= hostfs_sync_fs,
+ 	.show_options	= hostfs_show_options,
+ };
+ 
+@@ -652,19 +728,81 @@
+ 	c->ret = fsync_file(c->fd, c->datasync);
+ }
+ 
++static int hostfs_flush(struct file *file, fl_owner_t id)
++{
++	struct inode *inode = file_inode(file);
++	int err, wb;
++
++	if (!(file->f_mode & FMODE_WRITE))
++		return 0;
++	err = hostfs_flush_buf(inode, true);
++	filemap_write_and_wait(file->f_mapping);
++	wb = filemap_check_wb_err(file->f_mapping, READ_ONCE(file->f_wb_err));
++	return err ?: wb;
++}
++
++static ssize_t hostfs_read_iter(struct kiocb *iocb, struct iov_iter *to)
++{
++	struct inode *inode = file_inode(iocb->ki_filp);
++	int err = hostfs_flush_buf(inode, true);
++
++	if (err)
++		return err;
++	return generic_file_read_iter(iocb, to);
++}
++
++static ssize_t hostfs_splice_read(struct file *in, loff_t *ppos,
++				  struct pipe_inode_info *pipe, size_t len,
++				  unsigned int flags)
++{
++	struct inode *inode = file_inode(in);
++	int err = hostfs_flush_buf(inode, true);
++
++	if (err)
++		return err;
++	return filemap_splice_read(in, ppos, pipe, len, flags);
++}
++
++static int hostfs_mmap_prepare(struct vm_area_desc *desc)
++{
++	struct inode *inode = file_inode(desc->file);
++	int err = hostfs_flush_buf(inode, true);
++
++	if (err)
++		return err;
++	return generic_file_mmap_prepare(desc);
++}
++
++static loff_t hostfs_llseek(struct file *file, loff_t offset, int whence)
++{
++	struct inode *inode = file_inode(file);
++
++	if (whence == SEEK_END) {
++		int err = hostfs_flush_buf(inode, true);
++
++		if (err)
++			return err;
++	}
++	return generic_file_llseek(file, offset, whence);
++}
++
+ static int hostfs_fsync(struct file *file, loff_t start, loff_t end,
+ 			int datasync)
+ {
+ 	struct inode *inode = file->f_mapping->host;
++	struct hostfs_inode_info *hi = HOSTFS_I(inode);
+ 	struct hostfs_sync c = { .datasync = datasync };
+ 	int ret;
+ 
++	ret = hostfs_flush_buf_opt(inode, true, true);
++	if (ret)
++		return ret;
+ 	ret = file_write_and_wait_range(file, start, end);
+ 	if (ret)
+ 		return ret;
+ 
+ 	inode_lock(inode);
+-	c.fd = HOSTFS_I(inode)->fd;
++	c.fd = hi->fd;
+ 	um_host_run(hostfs_do_fsync, &c, false);
+ 	inode_unlock(inode);
+ 
+@@ -674,13 +812,14 @@
+ static ssize_t hostfs_write_iter(struct kiocb *iocb, struct iov_iter *from);
+ 
+ static const struct file_operations hostfs_file_fops = {
+-	.llseek		= generic_file_llseek,
+-	.splice_read	= filemap_splice_read,
++	.llseek		= hostfs_llseek,
++	.splice_read	= hostfs_splice_read,
+ 	.splice_write	= iter_file_splice_write,
+-	.read_iter	= generic_file_read_iter,
++	.read_iter	= hostfs_read_iter,
+ 	.write_iter	= hostfs_write_iter,
+-	.mmap_prepare	= generic_file_mmap_prepare,
++	.mmap_prepare	= hostfs_mmap_prepare,
+ 	.open		= hostfs_open,
++	.flush		= hostfs_flush,
+ 	.release	= hostfs_file_release,
+ 	.fsync		= hostfs_fsync,
+ };
+@@ -999,15 +1138,268 @@
+ 	return written ?: err;
+ }
+ 
++#define HOSTFS_BUF_CAP		(512 << 10)
++#define HOSTFS_BUF_DELAY	msecs_to_jiffies(20)
++#define HOSTFS_DIRECT		(10 * HZ)
++#define HOSTFS_FULL		(60 * HZ)
++
++static void hostfs_refused(struct inode *inode, int err)
++{
++	WRITE_ONCE(HOSTFS_SB(inode->i_sb)->direct_until,
++		   jiffies + (err == -ENOSPC || err == -EDQUOT ? HOSTFS_FULL : HOSTFS_DIRECT));
++}
++
++struct hostfs_stat_call {
++	int fd, ret;
++	struct hostfs_stat st;
++};
++
++static void hostfs_do_stat_fd(void *arg)
++{
++	struct hostfs_stat_call *c = arg;
++
++	c->ret = stat_fd(c->fd, &c->st);
++}
++
++static int hostfs_flush_buf_locked(struct inode *inode, bool quick,
++				   size_t *flushed_out, loff_t *inv_pos, size_t *inv_len)
++{
++	struct hostfs_inode_info *hi = HOSTFS_I(inode);
++	struct hostfs_run r;
++	struct kvec v;
++	size_t flushed = 0;
++	int err = 0;
++
++	if (flushed_out)
++		*flushed_out = 0;
++	if (inv_len)
++		*inv_len = 0;
++	if (!hi->buf_len)
++		return READ_ONCE(hi->buf_err);
++	down_read(&hi->cut);
++	v = (struct kvec){ .iov_base = hi->buf, .iov_len = hi->buf_len };
++	r = (struct hostfs_run){
++		.fd = hi->fd, .v = &v, .n = 1, .len = hi->buf_len,
++		.pos = hi->buf_pos, .append = 0, .end_size = -1,
++	};
++	if (r.fd >= 0) {
++		um_host_run(hostfs_do_write, &r, quick && r.len <= HOSTFS_QUICK);
++		if (r.ret > 0) {
++			flushed = r.ret;
++			if (inv_pos && inv_len) {
++				*inv_pos = hi->buf_pos;
++				*inv_len = flushed;
++				/* Mark invalidation pending BEFORE clearing buf_len so readers wait. */
++				atomic_inc(&hi->buf_inv);
++			}
++		}
++		if (r.ret != (int)r.len) {
++			struct hostfs_stat_call sc = { .fd = hi->fd };
++
++			err = r.ret < 0 ? r.ret : -EIO;
++			um_host_run(hostfs_do_stat_fd, &sc, true);
++			if (!sc.ret) {
++				spin_lock(&inode->i_lock);
++				hi->seq++;
++				i_size_write(inode, sc.st.size);
++				spin_unlock(&inode->i_lock);
++			}
++			WRITE_ONCE(hi->buf_err, err);
++			mapping_set_error(inode->i_mapping, err);
++			hostfs_refused(inode, err);
++		} else {
++			hostfs_changed(inode, hi->buf_pos + r.ret);
++		}
++	}
++	WRITE_ONCE(hi->buf_len, 0);
++	hi->buf_armed = false;
++	up_read(&hi->cut);
++	if (atomic_dec_and_test(&hostfs_staged_inodes))
++		wake_up_var(&hostfs_staged_inodes);
++	if (flushed_out)
++		*flushed_out = flushed;
++	return err ?: READ_ONCE(hi->buf_err);
++}
++
++static void hostfs_inv_range(struct inode *inode, loff_t pos, size_t len)
++{
++	struct hostfs_inode_info *hi = HOSTFS_I(inode);
++
++	if (!len)
++		return;
++	if (inode->i_mapping->nrpages)
++		invalidate_inode_pages2_range(inode->i_mapping,
++					      pos >> PAGE_SHIFT,
++					      (pos + len - 1) >> PAGE_SHIFT);
++	if (atomic_dec_and_test(&hi->buf_inv))
++		wake_up_var(&hi->buf_inv);
++}
++
++static int hostfs_flush_buf_opt(struct inode *inode, bool quick, bool clear_err)
++{
++	struct hostfs_inode_info *hi = HOSTFS_I(inode);
++	loff_t inv_pos = 0;
++	size_t inv_len = 0;
++	int err;
++
++	if (!S_ISREG(inode->i_mode))
++		return 0;
++	if (!READ_ONCE(hi->buf_len) && (!clear_err || !READ_ONCE(hi->buf_err))) {
++		wait_var_event(&hi->buf_inv, !atomic_read(&hi->buf_inv));
++		return READ_ONCE(hi->buf_err);
++	}
++	mutex_lock(&hi->buf_lock);
++	err = hostfs_flush_buf_locked(inode, quick, NULL, &inv_pos, &inv_len);
++	/* Clear sticky error atomically under buf_lock so a newer concurrent error is never wiped. */
++	if (clear_err && err)
++		WRITE_ONCE(hi->buf_err, 0);
++	mutex_unlock(&hi->buf_lock);
++	hostfs_inv_range(inode, inv_pos, inv_len);
++	wait_var_event(&hi->buf_inv, !atomic_read(&hi->buf_inv));
++	return err;
++}
++
++static void hostfs_buf_work_fn(struct work_struct *work)
++{
++	struct hostfs_inode_info *hi = container_of(to_delayed_work(work), struct hostfs_inode_info, buf_work);
++
++	hostfs_flush_buf(&hi->vfs_inode, false);
++}
++
++static bool hostfs_can_buffer(struct kiocb *iocb, struct inode *inode, size_t count)
++{
++	struct hostfs_fs_info *fsi = HOSTFS_SB(inode->i_sb);
++	unsigned long until = READ_ONCE(fsi->direct_until);
++
++	if (fsi->through || fsi->append || READ_ONCE(hostfs_ending))
++		return false;
++	if (iocb->ki_flags & (IOCB_APPEND | IOCB_SYNC | IOCB_DSYNC))
++		return false;
++	if (count > HOSTFS_BUF_CAP / 2 || !i_size_read(inode))
++		return false;
++	if (mapping_mapped(inode->i_mapping))
++		return false;
++	if (READ_ONCE(HOSTFS_I(inode)->buf_err))
++		return false;
++	if (until && time_before(jiffies, until))
++		return false;
++	return true;
++}
++
++static ssize_t hostfs_write_buffered(struct kiocb *iocb, struct iov_iter *from)
++{
++	struct address_space *mapping = iocb->ki_filp->f_mapping;
++	struct inode *inode = mapping->host;
++	struct hostfs_inode_info *hi = HOSTFS_I(inode);
++	size_t count = iov_iter_count(from), copied = 0, prev, inv_len1 = 0, inv_len2 = 0;
++	loff_t inv_pos1 = 0, inv_pos2 = 0;
++	ssize_t ret = 0;
++	int err = 0;
++
++	/* Flush and invalidate any cached folios BEFORE taking buf_lock (avoids buf_lock <-> folio_lock ABBA). */
++	if (mapping->nrpages) {
++		err = filemap_write_and_wait(mapping);
++		if (err)
++			return err;
++		invalidate_inode_pages2_range(mapping, 0, -1);
++	}
++	/* Pre-fault user buffer BEFORE taking buf_lock so copy_from_iter never faults under buf_lock. */
++	if (fault_in_iov_iter_readable(from, count) == count)
++		return -EFAULT;
++
++	down_read(&hostfs_write_sem);
++	if (READ_ONCE(hostfs_ending)) {
++		up_read(&hostfs_write_sem);
++		err = hostfs_flush_buf(inode, true);
++		return err ?: hostfs_perform_write(iocb, from);
++	}
++	mutex_lock(&hi->buf_lock);
++	if (!hi->buf) {
++		hi->buf = kvmalloc(HOSTFS_BUF_CAP, GFP_KERNEL_ACCOUNT);
++		if (!hi->buf) {
++			mutex_unlock(&hi->buf_lock);
++			up_read(&hostfs_write_sem);
++			return hostfs_perform_write(iocb, from);
++		}
++	}
++	if (hi->buf_len &&
++	    (iocb->ki_pos != hi->buf_pos + hi->buf_len || hi->buf_len + count > HOSTFS_BUF_CAP)) {
++		err = hostfs_flush_buf_locked(inode, true, NULL, &inv_pos1, &inv_len1);
++		if (err) {
++			mutex_unlock(&hi->buf_lock);
++			up_read(&hostfs_write_sem);
++			hostfs_inv_range(inode, inv_pos1, inv_len1);
++			return err;
++		}
++	}
++	prev = hi->buf_len;
++	pagefault_disable();
++	copied = copy_from_iter(hi->buf + prev, count, from);
++	pagefault_enable();
++	if (!copied) {
++		mutex_unlock(&hi->buf_lock);
++		up_read(&hostfs_write_sem);
++		hostfs_inv_range(inode, inv_pos1, inv_len1);
++		err = hostfs_flush_buf(inode, true);
++		return err ?: hostfs_perform_write(iocb, from);
++	}
++	if (!prev) {
++		hi->buf_pos = iocb->ki_pos;
++		atomic_inc(&hostfs_staged_inodes);
++	}
++	WRITE_ONCE(hi->buf_len, prev + copied);
++	hostfs_changed(inode, hi->buf_pos + hi->buf_len);
++	iocb->ki_pos = hi->buf_pos + hi->buf_len;
++	ret = copied;
++	if (hi->buf_len >= HOSTFS_BUF_CAP) {
++		size_t flushed = 0;
++
++		err = hostfs_flush_buf_locked(inode, true, &flushed, &inv_pos2, &inv_len2);
++		if (err) {
++			size_t mine = flushed > prev ? flushed - prev : 0;
++
++			iov_iter_revert(from, copied - mine);
++			iocb->ki_pos -= (copied - mine);
++			ret = mine ? (ssize_t)mine : err;
++		}
++	} else if (!hi->buf_armed) {
++		hi->buf_armed = true;
++		queue_delayed_work(hostfs_wq, &hi->buf_work, HOSTFS_BUF_DELAY);
++	}
++	mutex_unlock(&hi->buf_lock);
++	up_read(&hostfs_write_sem);
++	hostfs_inv_range(inode, inv_pos1, inv_len1);
++	hostfs_inv_range(inode, inv_pos2, inv_len2);
++	return ret;
++}
++
+ static ssize_t hostfs_write_iter(struct kiocb *iocb, struct iov_iter *from)
+ {
+ 	struct inode *inode = iocb->ki_filp->f_mapping->host;
+ 	ssize_t ret;
++	int err;
+ 
+ 	inode_lock(inode);
+ 	ret = generic_write_checks(iocb, from);
+-	if (ret > 0)
+-		ret = file_remove_privs(iocb->ki_filp) ?: file_update_time(iocb->ki_filp) ?: hostfs_perform_write(iocb, from);
++	if (ret > 0) {
++		bool buf = hostfs_can_buffer(iocb, inode, ret);
++
++		if (!buf) {
++			err = hostfs_flush_buf_opt(inode, true, true);
++			if (err) {
++				inode_unlock(inode);
++				return err;
++			}
++		}
++		ret = file_check_and_advance_wb_err(iocb->ki_filp) ?:
++		      file_remove_privs(iocb->ki_filp) ?:
++		      file_update_time(iocb->ki_filp);
++		if (!ret) {
++			ret = buf ? hostfs_write_buffered(iocb, from) : hostfs_perform_write(iocb, from);
++			if (ret < 0)
++				hostfs_refused(inode, ret);
++		}
++	}
+ 	inode_unlock(inode);
+ 	return ret > 0 ? generic_write_sync(iocb, ret) : ret;
+ }
+@@ -1100,7 +1492,7 @@
+ 	struct hostfs_stat st;
+ 	unsigned int seq, ask = hostfs_ask(inode, &seq);
+ 
+-	if (stat_file(root, name, &st) || !hostfs_inode_test(inode, &st))
++	if (READ_ONCE(hi->buf_len) || stat_file(root, name, &st) || !hostfs_inode_test(inode, &st))
+ 		return;
+ 	if (READ_ONCE(hi->seq) != seq || (int)(ask - READ_ONCE(hi->told)) < 0)
+ 		return;
+@@ -1197,6 +1589,9 @@
+ 	char *from_name, *to_name;
+ 	int err;
+ 
++	err = hostfs_flush_buf(d_inode(to), true);
++	if (err)
++		return err;
+ 	if ((from_name = dentry_name(from)) == NULL)
+ 		return -ENOMEM;
+ 	to_name = dentry_name(to);
+@@ -1322,6 +1717,14 @@
+ 	if (HOSTFS_SB(old_dir->i_sb)->append)
+ 		return -EPERM;
+ 
++	err = hostfs_flush_buf(d_inode(old_dentry), true);
++	if (err)
++		return err;
++	if (flags & RENAME_EXCHANGE) {
++		err = hostfs_flush_buf(d_inode(new_dentry), true);
++		if (err)
++			return err;
++	}
+ 	old_name = dentry_name(old_dentry);
+ 	if (old_name == NULL)
+ 		return -ENOMEM;
+@@ -1402,6 +1805,11 @@
+ 	if (hostfs_owner >= 0)
+ 		attr->ia_valid &= ~(ATTR_UID | ATTR_GID);
+ 
++	err = hostfs_flush_buf(inode, true);
++	if (err)
++		return err;
++	old = i_size_read(inode);
++
+ 	attrs.ia_valid = 0;
+ 	if (attr->ia_valid & ATTR_MODE) {
+ 		attrs.ia_valid |= HOSTFS_ATTR_MODE;
+@@ -1684,11 +2092,12 @@
+ }
+ 
+ enum hostfs_parma {
+-	Opt_hostfs,
++	Opt_hostfs, Opt_through,
+ };
+ 
+ static const struct fs_parameter_spec hostfs_param_specs[] = {
+ 	fsparam_string_empty("hostfs",		Opt_hostfs),
++	fsparam_flag("writethrough",		Opt_through),
+ 	{}
+ };
+ 
+@@ -1723,6 +2132,9 @@
+ 	switch (opt) {
+ 	case Opt_hostfs:
+ 		return set_source(fsi, param->string);
++	case Opt_through:
++		fsi->through = true;
++		break;
+ 	}
+ 
+ 	return 0;
+@@ -1730,8 +2142,17 @@
+ 
+ static int hostfs_parse_monolithic(struct fs_context *fc, void *data)
+ {
++	static const char through[] = ",writethrough";
++	struct hostfs_fs_info *fsi = fc->s_fs_info;
++	char *path = data ?: "";
++	size_t len = strlen(path);
++
++	if (len >= strlen(through) && !strcmp(path + len - strlen(through), through)) {
++		path[len - strlen(through)] = '\0';
++		fsi->through = true;
++	}
+ 	/* NULL is no directory: the share with no name */
+-	return set_source(fc->s_fs_info, data ?: "");
++	return set_source(fsi, path);
+ }
+ 
+ static bool has_dotdot(const char *path)
+@@ -1775,6 +2196,7 @@
+ 		err = share->fd < 0 ? -ENOENT : dup_dir(share->fd);
+ 		fsi->append = share->append;
+ 		fsi->special = share->special;
++		fsi->through |= share->through;
+ 	}
+ 	n = nr_shares;
+ 	mutex_unlock(&shares_lock);
+@@ -1954,24 +2376,78 @@
+ 	.remove		= hostfs_mc_remove,
+ };
+ 
++static void hostfs_sync_one(struct super_block *sb, void *unused)
++{
++	hostfs_sync_fs(sb, 1);
++	sync_inodes_sb(sb);
++}
++
++static void hostfs_sync_all(struct work_struct *unused)
++{
++	WRITE_ONCE(hostfs_ending, true);
++	down_write(&hostfs_write_sem);
++	up_write(&hostfs_write_sem);
++	iterate_supers_type(&hostfs_type, hostfs_sync_one, NULL);
++	/* Wait for any I_FREEING eviction flushes that raced with sync_fs(). */
++	wait_var_event(&hostfs_staged_inodes, !atomic_read(&hostfs_staged_inodes));
++}
++
++static int hostfs_reboot(struct notifier_block *nb, unsigned long action, void *unused)
++{
++	hostfs_sync_all(NULL);
++	return NOTIFY_DONE;
++}
++
++static void __maybe_unused hostfs_last_bytes(void)
++{
++	static DECLARE_WORK(all, hostfs_sync_all);
++
++	queue_work(hostfs_wq, &all);
++	flush_work(&all);
++}
++
++static struct notifier_block hostfs_reboot_nb = {
++	.notifier_call = hostfs_reboot,
++};
++
+ static int __init init_hostfs(void)
+ {
+-	int i;
++	int i, err;
+ 
+ 	for (i = 0; i < nr_shares; i++)
+ 		if (shares[i].fd < 0)
+ 			pr_warn("hostfs%s%s: the directory does not exist: nothing can be mounted from this share\n",
+ 				*shares[i].name ? "." : "", shares[i].name);
+-	mconsole_register_dev(&hostfs_mc);
+ 	hostfs_inode_cache = KMEM_CACHE(hostfs_inode_info, 0);
+ 	if (!hostfs_inode_cache)
+ 		return -ENOMEM;
+-	return register_filesystem(&hostfs_type);
++	hostfs_wq = alloc_workqueue("hostfs", WQ_UNBOUND | WQ_MEM_RECLAIM, 0);
++	if (!hostfs_wq) {
++		kmem_cache_destroy(hostfs_inode_cache);
++		return -ENOMEM;
++	}
++	err = register_filesystem(&hostfs_type);
++	if (err) {
++		destroy_workqueue(hostfs_wq);
++		kmem_cache_destroy(hostfs_inode_cache);
++		return err;
++	}
++	mconsole_register_dev(&hostfs_mc);
++	register_reboot_notifier(&hostfs_reboot_nb);
++#if defined(CONFIG_MCONSOLE) && !defined(MODULE)
++	WRITE_ONCE(mconsole_before_end, hostfs_last_bytes);
++#endif
++	return 0;
+ }
+ 
+ static void __exit exit_hostfs(void)
+ {
++#if defined(CONFIG_MCONSOLE) && !defined(MODULE)
++	WRITE_ONCE(mconsole_before_end, NULL);
++#endif
++	unregister_reboot_notifier(&hostfs_reboot_nb);
+ 	unregister_filesystem(&hostfs_type);
++	destroy_workqueue(hostfs_wq);
+ 	kmem_cache_destroy(hostfs_inode_cache);
+ }
+ 
