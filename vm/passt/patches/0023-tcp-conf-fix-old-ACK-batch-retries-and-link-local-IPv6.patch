@@ -1,0 +1,149 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Sat, 2 Jan 2027 01:35:00 +0000
+Subject: [PATCH] tcp, conf: fix old-ACK batch retries, immediate-SYN RTO, and
+ IPv6 -a
+
+Fix three defects found in patches 0017 and 0018 (T-342):
+
+1. In tcp_tap_handler(), each stale ACK in one batch spent a SYN retry, so
+   eight stale ACKs in one batch reset the new host connection. Send a reset
+   for each stale ACK of the connection in the batch and send at most one SYN
+   and consume at most one retry for the batch.
+2. Do not set SYN_RETRIED on the immediate SYN after a stale ACK, so the
+   initial post-handshake RTO stays 1 s instead of 3 s.
+3. In conf_ip6() and conf_ip6_local(), query link-local -a entries via
+   fwd_get_addr(..., false, ...) and set both ip6->addr_ll_seen and
+   ip6->addr_seen when -a is link-local. In fwd_default_guest_addr(), fall
+   back to ip6->addr_seen when ip6->addr_ll_seen is unspecified (such as -a
+   without -g before the guest sends a packet), so ::1 connections reach the
+   configured address instead of ::.
+
+vm/passt/hand.py covers all three cases.
+---
+ conf.c | 22 ++++++++++++++++++----
+ fwd.c  |  3 ++-
+ tcp.c  | 33 +++++++++++++++++++++++++++++----
+ 3 files changed, 49 insertions(+), 9 deletions(-)
+
+diff --git a/conf.c b/conf.c
+index 3e40792..147ee75 100644
+--- a/conf.c
++++ b/conf.c
+@@ -751,13 +751,20 @@ static unsigned int conf_ip6(struct ctx *c, unsigned int ifi)
+ 		return 0;
+ 	}
+ 
++	a = fwd_get_addr(c, AF_INET6, false, CONF_ADDR_ANY);
++	if (a)
++		ip6->addr_ll_seen = a->addr.a6;
++
+ 	a = fwd_get_addr(c, AF_INET6, true, CONF_ADDR_ANY);
+ 	if (!a) {
+-		if (IN6_IS_ADDR_UNSPECIFIED(&addr))
++		if (!IN6_IS_ADDR_UNSPECIFIED(&addr)) {
++			fwd_set_addr(c, &addr, CONF_ADDR_HOST, prefix_len);
++			ip6->addr_seen = addr.a6;
++		} else if (!IN6_IS_ADDR_UNSPECIFIED(&ip6->addr_ll_seen)) {
++			ip6->addr_seen = ip6->addr_ll_seen;
++		} else {
+ 			return 0;
+-
+-		fwd_set_addr(c, &addr, CONF_ADDR_HOST, prefix_len);
+-		ip6->addr_seen = addr.a6;
++		}
+ 	} else {
+ 		ip6->addr_seen = a->addr.a6;
+ 	}
+@@ -781,11 +788,18 @@ static void conf_ip6_local(struct ctx *c)
+ {
+ 	const struct guest_addr *a = fwd_get_addr(c, AF_INET6, true,
+ 						  CONF_ADDR_ANY);
++	const struct guest_addr *ll = fwd_get_addr(c, AF_INET6, false,
++						   CONF_ADDR_ANY);
+ 	struct ip6_ctx *ip6 = &c->ip6;
+ 
+ 	/* With -a we don't learn it from the guest */
+ 	if (a)
+ 		ip6->addr_seen = a->addr.a6;
++	if (ll) {
++		ip6->addr_ll_seen = ll->addr.a6;
++		if (IN6_IS_ADDR_UNSPECIFIED(&ip6->addr_seen))
++			ip6->addr_seen = ll->addr.a6;
++	}
+ 
+ 	if (IN6_IS_ADDR_UNSPECIFIED(&ip6->guest_gw))
+ 		ip6->guest_gw = IP6_LL_GUEST_GW;
+diff --git a/fwd.c b/fwd.c
+index b2dc074..9d35c44 100644
+--- a/fwd.c
++++ b/fwd.c
+@@ -1105,7 +1105,8 @@ static union inany_addr fwd_default_guest_addr(const struct ctx *c,
+ {
+ 	if (inany_v4(template))
+ 		return inany_from_v4(c->ip4.addr_seen);
+-	if (inany_is_linklocal6(template))
++	if (inany_is_linklocal6(template) &&
++	    !IN6_IS_ADDR_UNSPECIFIED(&c->ip6.addr_ll_seen))
+ 		return inany_from_v6(c->ip6.addr_ll_seen);
+ 	return inany_from_v6(c->ip6.addr_seen);
+ }
+diff --git a/tcp.c b/tcp.c
+index 382ea2d..1332770 100644
+--- a/tcp.c
++++ b/tcp.c
+@@ -2744,22 +2744,47 @@ unsigned int tcp_tap_handler(const struct ctx *c, uint8_t pif, sa_family_t af,
+ 	if (conn->events & SOCK_ACCEPTED) {
+ 		/* Our SYN carries no data. Only ISN + 1 acknowledges it. */
+ 		if (th->ack && ntohl(th->ack_seq) != conn->seq_ack_from_tap + 1) {
++			int i;
++
+ 			if (th->rst)
+ 				return packet_next(p, idx) - idx;
+ 			if (conn->retries >= tcp_syn_retry_limit(c))
+ 				goto reset;
+ 
+ 			/* The guest may still have the old connection. Reset
+-			 * it at its RCV.NXT before sending our SYN again.
++			 * each stale ACK in this batch at its RCV.NXT, and
++			 * send at most one SYN for the batch.
+ 			 */
+-			tcp_rst_no_conn(c, af, saddr, daddr, flow_lbl, th, l4len);
++			for (i = idx; i < (int)p->count; i = packet_next(p, i)) {
++				struct tcphdr th_i_storage;
++				const struct tcphdr *th_i;
++				struct iov_tail data_i;
++				size_t l4len_i;
++
++				if (!packet_get(p, i, &data_i) ||
++				    !(th_i = IOV_PEEK_HEADER(&data_i,
++							     th_i_storage)))
++					break;
++				l4len_i = iov_tail_size(&data_i);
++				if (th_i->doff * 4UL < sizeof(*th_i) ||
++				    th_i->doff * 4UL > l4len_i ||
++				    th_i->source != th->source ||
++				    th_i->dest != th->dest ||
++				    !th_i->ack ||
++				    ntohl(th_i->ack_seq) == conn->seq_ack_from_tap + 1)
++					break;
++				if (th_i->rst)
++					continue;
++				tcp_rst_no_conn(c, af, saddr, daddr, flow_lbl,
++						th_i, l4len_i);
++			}
++
+ 			conn->seq_to_tap = conn->seq_ack_from_tap;
+ 			if (tcp_send_flag(c, conn, SYN, now))
+ 				goto reset;
+ 			conn->retries++;
+-			conn_flag(c, conn, SYN_RETRIED, now);
+ 			conn_flag(c, conn, ACK_FROM_TAP_DUE, now);
+-			return packet_next(p, idx) - idx;
++			return i - idx;
+ 		}
+ 		if ((th->rst && !th->ack) || (th->ack && !th->rst && !th->syn))
+ 			return packet_next(p, idx) - idx;
+-- 
+2.43.0
+
