@@ -102,7 +102,7 @@ index 419cd09..fa2dac3 100644
  
  static void um_show_code(unsigned long ip)
 diff --git a/arch/um/inproc/mm.c b/arch/um/inproc/mm.c
-index 6078168..1b34908 100644
+index 6078168..9af78e9 100644
 --- a/arch/um/inproc/mm.c
 +++ b/arch/um/inproc/mm.c
 @@ -246,60 +246,208 @@ static long um_run_do(struct um_run *r)
@@ -164,16 +164,16 @@ index 6078168..1b34908 100644
  {
 -	unsigned long addr, next, from = 0, to = 0;
 -	long n = 0;
--
++	struct um_evict_batch b = { };
++	unsigned long start, cur, seg_end, addr, next;
++	int pass;
+ 
 -	for (addr = 0; addr < STACK_TOP; addr = next) {
 -		p4d_t p4d = READ_ONCE(*p4d_offset(pgd_offset(mm, addr), addr));
 -		pud_t pud;
 -		pmd_t pmd;
 -		pte_t *pte;
-+	struct um_evict_batch b = { };
-+	unsigned long start, cur, seg_end, addr, next;
-+	int pass;
- 
+-
 -		next = pgd_addr_end(addr, STACK_TOP);
 -		if (!p4d_present(p4d))
 -			continue;
@@ -209,13 +209,6 @@ index 6078168..1b34908 100644
 +			if (!p4d_present(p4d)) {
 +				*scanned += next - addr;
 +				cur = next;
-+				continue;
-+			}
-+			pud = READ_ONCE(*pud_offset(&p4d, addr));
-+			next = pud_addr_end(addr, seg_end);
-+			if (!pud_present(pud)) {
-+				*scanned += next - addr;
-+				cur = next;
  				continue;
 -			if (addr != to) {
 -				if (to > from && !h_munmap(from, to - from))
@@ -223,6 +216,13 @@ index 6078168..1b34908 100644
 -				from = addr;
  			}
 -			to = addr + PAGE_SIZE;
++			pud = READ_ONCE(*pud_offset(&p4d, addr));
++			next = pud_addr_end(addr, seg_end);
++			if (!pud_present(pud)) {
++				*scanned += next - addr;
++				cur = next;
++				continue;
++			}
 +			pmd = READ_ONCE(*pmd_offset(&pud, addr));
 +			next = pmd_addr_end(addr, seg_end);
 +			if (!pmd_present(pmd)) {
@@ -279,13 +279,10 @@ index 6078168..1b34908 100644
 +			}
 +			if (um_evict_end_run(&b, target, max_run_pages))
 +				goto done;
- 		}
++		}
 +		if (um_evict_end_run(&b, target, max_run_pages))
 +			goto done;
- 	}
--	if (to > from && !h_munmap(from, to - from))
--		n++;
--	return n;
++	}
 +done:
 +	um_evict_end_run(&b, 0, max_run_pages);
 +	um_evict_unmap(&b);
@@ -311,11 +308,14 @@ index 6078168..1b34908 100644
 +			*stage = 1;
 +			*scanned = 0;
 +			break;
-+		}
+ 		}
 +		n = um_evict_some(mm, UM_EVICT_TARGET, UM_EVICT_SMALL_RUN, false, scanned);
 +		if (n > 0)
 +			return n;
-+	}
+ 	}
+-	if (to > from && !h_munmap(from, to - from))
+-		n++;
+-	return n;
 +	if (*stage == 1) {
 +		*stage = 2;
 +		*scanned = 0;
@@ -376,3 +376,28 @@ index 6078168..1b34908 100644
  {
  	int prot;
  
+@@ -1106,8 +1256,8 @@ void um_vma_protected(struct vm_area_struct *vma, unsigned long start, unsigned
+  */
+ static unsigned long um_move_run(struct mm_struct *mm, unsigned long from, unsigned long to, unsigned long len)
+ {
+-	unsigned long done = 0;
+-	bool room = true;
++	unsigned long done = 0, scanned = 0;
++	int stage = 0;
+ 
+ 	while (done < len) {
+ 		unsigned long n = len - done;
+@@ -1116,11 +1266,8 @@ static unsigned long um_move_run(struct mm_struct *mm, unsigned long from, unsig
+ 		/* one host mapping at a time: look for its length by halves */
+ 		for (;;) {
+ 			ret = hsys(__NR_mremap, from + done, n, n, MREMAP_MAYMOVE | MREMAP_FIXED, to + done, 0);
+-			if (unlikely(ret == -ENOMEM) && room) {
+-				room = false;		/* once: um_evict() looks at each page */
+-				if (um_evict(mm))
+-					continue;
+-			}
++			if (unlikely(ret == -ENOMEM) && um_evict_step(mm, &stage, &scanned) > 0)
++				continue;
+ 			if (ret == (long)(to + done) || n == PAGE_SIZE)
+ 				break;
+ 			n = PAGE_ALIGN(n / 2);
