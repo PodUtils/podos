@@ -36,8 +36,7 @@ index 0b1ab65..cae844b 100644
  struct uml_pt_regs;
  struct um_hproc;
  struct um_vcpu;
-@@ -335,6 +337,14 @@ void um_unmap_user(void);
- void um_vma_map(struct vm_area_struct *vma, unsigned long start, unsigned long end, bool populate);
+@@ -353,5 +355,13 @@ void um_vma_map(struct vm_area_struct *vma, unsigned long start, unsigned long e
  void um_vma_unmap(struct vm_area_struct *vma, unsigned long start, unsigned long end);
  bool um_replace_at_once(struct mm_struct *mm, unsigned long len);
 +struct um_text_gone {
@@ -48,9 +47,9 @@ index 0b1ab65..cae844b 100644
 +};
 +bool um_text_gone_note(struct vm_area_struct *gone, struct um_text_gone *g);
 +void um_text_gone_check(struct mm_struct *mm, const struct um_text_gone *g);
- void um_vma_protect(struct vm_area_struct *vma, unsigned long start, unsigned long end);
+ int um_vma_protect(struct vm_area_struct *vma, unsigned long start, unsigned long end, unsigned long newflags);
+ void um_vma_protected(struct vm_area_struct *vma, unsigned long start, unsigned long end);
  unsigned long um_vma_move(struct vm_area_struct *old_vma, struct vm_area_struct *new_vma, unsigned long from, unsigned long to,
- 			  unsigned long len);
 diff --git a/arch/um/inproc/image.c b/arch/um/inproc/image.c
 index 1183505..1e1429e 100644
 --- a/arch/um/inproc/image.c
