@@ -331,7 +331,10 @@ step_dist() {
 			"cargo-zigbuild $CARGO_ZIGBUILD_VERSION; cargo-deny $CARGO_DENY_VERSION; actionlint $ACTIONLINT_VERSION;" \
 			"shellcheck $SHELLCHECK_VERSION; node $NODE_VERSION"
 		(cd "$here" && sha256sum pin.env layers/*.list hooks/*.sh web/*.list tools/*.py boot/*smoke.sh boot/boxrun.sh)
-		[ -f "$w/smoke-$image.txt" ] && sed 's/^/smoke: /' "$w/smoke-$image.txt"
+		# The fixture of units.sh has two ordering cycles, and systemd names the
+		# unit that it breaks first in a random order: leave those lines out, so
+		# that two builds of one commit give the same BUILDINFO (T-107).
+		[ -f "$w/smoke-$image.txt" ] && { grep -v ' podos-cycle-[ab]\.service' "$w/smoke-$image.txt" || true; } | sed 's/^/smoke: /'
 	} >"$out/$id.BUILDINFO.txt"
 	(cd "$out" && sha256sum -- * | grep -v ' SHA256SUMS$' >SHA256SUMS)
 	log "artifacts of $id in $out"

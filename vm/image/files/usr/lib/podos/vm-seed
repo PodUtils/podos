@@ -377,9 +377,13 @@ alive() {
 		# With no rw/ that takes a file, the console has the state, once for each
 		# change, and rw/ is taken when it is right later.
 		fix=$real
+		# Write host keys and problems before rw/state so a reader that wakes on
+		# rw/state sees rw/ssh-host-keys. Repeat when rw/ comes back after loss.
 		if rw_dir "$s"; then
 			why='the machine cannot write to it' fix='the user of the kernel needs the right to write, and the disk of the host needs room'
-			tell "$s" "${l[0]:-starting}" "${l[@]:1}" && fix=""
+			if { [ -n "$here" ] || found "$s"; } && tell "$s" "${l[0]:-starting}" "${l[@]:1}"; then
+				here=1 told="" fix=""
+			fi
 		fi
 		if [ -n "$fix" ]; then
 			[ -n "$told" ] || say "the host gets no rw/state: seed/rw: $why: $fix"
@@ -388,8 +392,6 @@ alive() {
 			pause 5
 			continue
 		fi
-		# Again: rw/ can come later than "boot", and a slow host can end "boot".
-		[ -n "$here" ] || { found "$s"; here=1 told=""; }
 		# A tailscaled that is slow, or that a person starts later, gets its
 		# address after "tailnet" has looked.
 		if [ ! -s "$s/tailnet-ip" ] && [ -e /sys/class/net/tailscale0 ]; then
