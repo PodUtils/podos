@@ -1,0 +1,266 @@
+Subject: [PATCH] um: inproc: smaps counts the memory of a program that the host has
+
+/proc/PID/smaps and smaps_rollup walk the page tables of the guest. The
+private memory of a program lives in its host process and has no guest PTE,
+so smaps underreported resident memory.
+
+After the guest walk, ask the host process for the range with PAGEMAP_SCAN
+on /proc/self/pagemap (skipping unmapped gaps and excluding PAGE_IS_PFNZERO
+host zero pages), then read pagemap entries only for the returned populated
+regions to classify private/shared anon/file pages. Walk guest page tables
+with IRQs enabled so waiting for a page-table lock cannot deadlock a flush,
+and check signal_pending() between batches.
+
+Reproducer: "smaps" of kernels/linux/boot/check-inproc.sh.
+
+---
+--- a/arch/um/include/asm/inproc.h
++++ b/arch/um/include/asm/inproc.h
+@@ -325,6 +325,15 @@
+ extern u64 um_xmask;
+ 
+ /* mm.c */
++struct um_smaps_pages {
++	unsigned long private_anon;
++	unsigned long shared_anon;
++	unsigned long private_file;
++	unsigned long shared_file;
++};
++
++void um_smaps_count(struct vm_area_struct *vma, unsigned long start,
++		    struct um_smaps_pages *pages);
+ bool um_vma_is_host(struct vm_area_struct *vma);
+ bool um_has_guest_page(struct mm_struct *mm, unsigned long start, unsigned long end);
+ pte_t *um_map_begin_beside(struct mm_struct *mm, unsigned long addr, spinlock_t **ptl, unsigned long *flags);
+--- a/arch/um/inproc/mm.c
++++ b/arch/um/inproc/mm.c
+@@ -36,6 +36,7 @@
+ #include "hostcall.h"
+ #include "image.h"
+ #include "../../../mm/internal.h"
++#include <linux/fcntl.h>
+ 
+ struct um_hproc *um_hp_new(const void *key);
+ 
+@@ -837,6 +838,186 @@
+ 		um_run_in_mm(mm, false, um_visit_fn, &v, fn != um_protect_fn && fn != um_move_fn);
+ }
+ 
++#define UM_SMAPS_BATCH		512
++#define UM_SMAPS_REGIONS	64
++
++struct um_smaps_batch {
++	unsigned long start;
++	unsigned long end;
++	unsigned long next;
++	int err;
++	unsigned int nr_regions;
++	struct page_region regions[UM_SMAPS_REGIONS];
++	unsigned int off[UM_SMAPS_REGIONS];
++	unsigned int got[UM_SMAPS_REGIONS];
++	u64 entry[UM_SMAPS_BATCH];
++};
++
++/* Open in the target. Its host descriptor table may differ from ours. */
++static void um_read_pagemap(void *arg)
++{
++	struct um_smaps_batch *b = arg;
++	struct pm_scan_arg scan = {
++		.size = sizeof(scan),
++		.start = b->start,
++		.end = b->end,
++		.vec = (unsigned long)b->regions,
++		.vec_len = UM_SMAPS_REGIONS,
++		.max_pages = UM_SMAPS_BATCH,
++		.category_inverted = PAGE_IS_PFNZERO,
++		.category_mask = PAGE_IS_PRESENT | PAGE_IS_PFNZERO,
++		.return_mask = PAGE_IS_PRESENT | PAGE_IS_FILE | PAGE_IS_PFNZERO,
++	};
++	long fd, ret, bytes;
++	unsigned int i, pos = 0;
++
++	fd = hsys(__NR_openat, AT_FDCWD, "/proc/self/pagemap",
++		  O_RDONLY | O_CLOEXEC, 0, 0, 0);
++	if (fd < 0) {
++		b->err = (int)fd;
++		return;
++	}
++	ret = hsys3(__NR_ioctl, fd, PAGEMAP_SCAN, (unsigned long)&scan);
++	if (ret >= 0) {
++		b->nr_regions = min_t(unsigned int, ret, UM_SMAPS_REGIONS);
++		b->next = scan.walk_end > b->start ? scan.walk_end : b->end;
++		for (i = 0; i < b->nr_regions; i++) {
++			unsigned long rstart = b->regions[i].start;
++			unsigned long rend = b->regions[i].end;
++			unsigned int nr;
++
++			b->off[i] = pos;
++			b->got[i] = 0;
++			if (rend <= rstart || (b->regions[i].categories & PAGE_IS_PFNZERO))
++				continue;
++			nr = min_t(unsigned long, (rend - rstart) >> PAGE_SHIFT,
++				   UM_SMAPS_BATCH - pos);
++			if (!nr)
++				break;
++			bytes = hsys(__NR_pread64, fd, &b->entry[pos], nr * sizeof(u64),
++				     (rstart >> PAGE_SHIFT) * sizeof(u64), 0, 0);
++			if (bytes > 0) {
++				b->got[i] = bytes / sizeof(u64);
++				pos += b->got[i];
++			}
++		}
++	} else if (ret == -ENOTTY || ret == -EINVAL || ret == -ENOSYS) {
++		unsigned long end = min(b->end, b->start + (unsigned long)UM_SMAPS_BATCH * PAGE_SIZE);
++		unsigned int nr = (end - b->start) >> PAGE_SHIFT;
++
++		bytes = hsys(__NR_pread64, fd, b->entry, nr * sizeof(u64),
++			     (b->start >> PAGE_SHIFT) * sizeof(u64), 0, 0);
++		b->next = end;
++		if (bytes > 0) {
++			b->nr_regions = 1;
++			b->regions[0].start = b->start;
++			b->regions[0].end = end;
++			b->regions[0].categories = 0;
++			b->off[0] = 0;
++			b->got[0] = bytes / sizeof(u64);
++		}
++	} else {
++		b->err = (int)ret;
++	}
++	hsys3(__NR_close, fd, 0, 0);
++}
++
++static void um_smaps_count_range(struct mm_struct *mm, unsigned long addr,
++				 const u64 *entries, unsigned int nr,
++				 struct um_smaps_pages *pages)
++{
++	unsigned int done = 0;
++
++	/* Never disable IRQs here: waiting for ptl with IRQs off can deadlock a flush. */
++	while (done < nr) {
++		unsigned long cur = addr + (unsigned long)done * PAGE_SIZE;
++		unsigned long end = pmd_addr_end(cur, addr + (unsigned long)nr * PAGE_SIZE);
++		unsigned int chunk = (end - cur) >> PAGE_SHIFT;
++		spinlock_t *ptl = NULL;
++		pte_t *first = NULL;
++		pmd_t *pmd;
++		unsigned int i;
++
++		pmd = um_find_pmd(mm, cur);
++		if (pmd) {
++			pmd_t val = pmdp_get_lockless(pmd);
++
++			if (!pmd_none(val)) {
++				if (!pmd_present(val) || (pmd_val(val) & _PAGE_PSE)) {
++					done += chunk;
++					continue;
++				}
++				first = pte_offset_map_lock(mm, pmd, cur, &ptl);
++				if (!first) {
++					done += chunk;
++					continue;
++				}
++			}
++		}
++		for (i = 0; i < chunk; i++) {
++			u64 e = entries[done + i];
++			bool exclusive = e & BIT_ULL(56);
++
++			if (!(e & BIT_ULL(63)))
++				continue;
++			/* A pending flush can leave the old guest page mapped. */
++			if (first && pte_val(ptep_get(first + i)))
++				continue;
++			if (e & BIT_ULL(61)) {
++				if (exclusive)
++					pages->private_file++;
++				else
++					pages->shared_file++;
++			} else if (exclusive) {
++				pages->private_anon++;
++			} else {
++				pages->shared_anon++;
++			}
++		}
++		if (first)
++			pte_unmap_unlock(first, ptl);
++		done += chunk;
++	}
++}
++
++void um_smaps_count(struct vm_area_struct *vma, unsigned long start,
++		    struct um_smaps_pages *pages)
++{
++	struct mm_struct *mm = vma->vm_mm;
++	struct um_smaps_batch *b;
++
++	if (!um_vma_is_host(vma) || READ_ONCE(mm->context.exec))
++		return;
++	b = kmalloc(sizeof(*b), GFP_KERNEL);
++	if (!b)
++		return;
++	while (start < vma->vm_end) {
++		unsigned int i;
++
++		if (signal_pending(current))
++			break;
++		b->start = start;
++		b->end = vma->vm_end;
++		b->next = 0;
++		b->err = 0;
++		b->nr_regions = 0;
++		if (mutex_lock_interruptible(&mm->context.map_lock))
++			break;
++		um_in_mm(mm, um_read_pagemap, b);
++		if (!b->err) {
++			for (i = 0; i < b->nr_regions; i++)
++				um_smaps_count_range(mm, b->regions[i].start,
++						     &b->entry[b->off[i]], b->got[i], pages);
++		}
++		mutex_unlock(&mm->context.map_lock);
++		if (b->err || b->next <= start)
++			break;
++		start = b->next;
++		cond_resched();
++	}
++	kfree(b);
++}
++
+ /*
+  * A new mapping of a file whose first page is in the page cache: map it, and what the fault-around finds beside it, now.
+  * The first access would cost a signal.
+--- a/fs/proc/task_mmu.c
++++ b/fs/proc/task_mmu.c
+@@ -1309,6 +1309,32 @@
+ 	}
+ 
+ 	walk_page_range_vma(vma, start, vma->vm_end, ops, mss);
++#ifdef CONFIG_UML_INPROC
++	if (um_vma_is_host(vma)) {
++		struct um_smaps_pages p = {};
++		u64 unit = (u64)PAGE_SIZE << PSS_SHIFT;
++		u64 anon, file;
++		unsigned long rss;
++
++		um_smaps_count(vma, start, &p);
++		anon = p.private_anon * unit + p.shared_anon * (unit / 2);
++		file = p.private_file * unit + p.shared_file * (unit / 2);
++		rss = (p.private_anon + p.shared_anon + p.private_file + p.shared_file) * PAGE_SIZE;
++		mss->resident += rss;
++		mss->referenced += rss;
++		mss->anonymous += (p.private_anon + p.shared_anon) * PAGE_SIZE;
++		mss->private_dirty += p.private_anon * PAGE_SIZE;
++		mss->shared_dirty += p.shared_anon * PAGE_SIZE;
++		mss->private_clean += p.private_file * PAGE_SIZE;
++		mss->shared_clean += p.shared_file * PAGE_SIZE;
++		mss->pss += anon + file;
++		mss->pss_anon += anon;
++		mss->pss_file += file;
++		mss->pss_dirty += anon;
++		if (vma->vm_flags & VM_LOCKED)
++			mss->pss_locked += anon + file;
++	}
++#endif
+ 
+ 	reacquire_rcu(priv);
+ }

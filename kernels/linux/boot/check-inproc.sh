@@ -33,7 +33,7 @@ READELF="${READELF:-$(dirname "$zig")/../llvm/bin/llvm-readelf}" "$here/../../..
 printf '%s\n' "fs ext4" "fs overlay" "fs squashfs" "fs erofs" "fs tmpfs" "fs fuse" "fs cgroup2" "fs hostfs" "fs xfs" "fs btrfs" \
 	"net vec0 10.53.0.2/24 10.53.0.1" "vecnet vec0 10.53.0.1" "cpu 300" "file /proc/sys/net/ipv4/tcp_congestion_control bbr" \
 	"file /sys/module/apparmor/parameters/enabled Y" "noarg uml_" "vdso" "fusemap" "guestpages 8" "cowprot 5" "unmap2 5" "refill 10" "upper 5" "low 5" growmap around remote "chunk 10" \
-	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" trapnr cpuinfo netdevs "forkcow 250 8" "bench 300" "badframe" "sigbus" "segbase" gsinsn fpregs "nxjump" "nxjump limit" "bigrange" populate "oddflags 6" "stacks" "textpatch" "swapped" swapwin moveback "badbuf /" >"$dir/root/checks"
+	"tlbsmp ${UML_TLBSMP_S:-10}" "xt6" "nat" trapnr cpuinfo netdevs "forkcow 250 8" "bench 300" "badframe" "sigbus" "segbase" gsinsn fpregs "nxjump" "nxjump limit" "bigrange" populate "oddflags 6" "stacks" "textpatch" "swapped" swapwin moveback smaps "badbuf /" >"$dir/root/checks"
 PATH="$PATH:/usr/sbin:/sbin"
 if command -v mkfs.ext4 >/dev/null && command -v e2fsck >/dev/null; then
 	truncate -s 64M "$dir/ext4.img"
@@ -288,12 +288,25 @@ for where in 1 2; do
 		fail "stophandoff $where: exit $rc, stopped process ${stopped:-none}: ${said:-no answer}"
 	fi
 	# The stop hits the next process that a guest CPU leaves: that can be either of the two.
-	# Since 0151 the next task can wait for its turn with interrupts on: no guest CPU stands still
-	# then, and the watcher has nothing to say (some 3 of 32 boots, T-334).
-	held="and the kernel says so"
-	grep -aq '^um: the host holds up guest CPU [01]' "$log" || held="the kernel says nothing"
-	[ "$where" = 2 ] || [ "$held" != "the kernel says nothing" ] || fail "stophandoff $where: the kernel does not say that the host holds up a guest CPU"
-	echo "boot check $target: stophandoff: $said, $held, and the guest lives"
+	# One that waits for its turn takes interrupts: the watcher looks at the claim then (T-334).
+	grep -aq '^um: the host holds up guest CPU [01]' "$log" || fail "stophandoff $where: the kernel does not say that the host holds up a guest CPU"
+	echo "boot check $target: stophandoff: $said, and the guest lives"
+done
+# lostclaim (T-334): the kernel loses the claims of one program, which waits for its
+# turn for ever. kill -9 ends it from the home process (1), and the kernel ends with 13 (0).
+for kills in 1 0; do
+	printf '%s\n' "lostclaim $kills" >"$dir/root/checks"
+	(cd "$dir/root" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort | cpio -o -H newc --quiet --reproducible -R 0:0) | gzip -9n >"$dir/lostclaim.cpio.gz"
+	log="$dir/lostclaim$kills.log" rc=0
+	"${as[@]}" env -i PATH=/usr/bin:/bin HOME="$dir/run" TMPDIR="$dir/tmp" timeout -k 5 90 "$dir/linux" mem=512M ncpus=2 um.stuck_end=12 \
+		initrd="$dir/lostclaim.cpio.gz" con0=fd:0,fd:1 con=null uml_dir="$dir/run" umid=lostclaim panic=-1 </dev/null >"$log" 2>&1 || rc=$?
+	want=0 word=PODOS-BOOT-OK
+	[ "$kills" = 1 ] || want=13 word='keeps its claim for'
+	if [ "$rc" != "$want" ] || ! grep -aq "$word" "$log"; then
+		grep -a '^um:' "$log" | tail -n 12 | cut -c1-200 >&2
+		fail "lostclaim $kills: exit $rc, not $want with \"$word\""
+	fi
+	echo "boot check $target: lostclaim $kills: exit $rc"
 done
 # turns (T-099, T-209): the host makes no more threads and processes, all the time
 # or each 20 ms anew. The guest CPUs take turns in the process of a program then, and

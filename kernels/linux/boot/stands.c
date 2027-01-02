@@ -11,6 +11,10 @@
 // in that process and holds its other thread, so CPU 1 waits for a claim.
 // The caller lets the process go on later. The guest is healthy and must live.
 //
+// "lostclaim K" (T-334): two programs on CPU 1 wake each other, and the kernel loses
+// the claims of one of them (um.stop_handoff=3). That one waits for its turn for ever.
+// K=1: kill -9 ends both from the home process. K=0: the kernel says so and ends with 13.
+//
 // "helddisk DEV S" (T-207): programs write 4 KiB to DEV with O_DIRECT for S
 // seconds, while the host holds the lock of the file of that disk
 // (hold-file.py). A clock runs on each guest CPU. A write can take as long as
@@ -39,6 +43,7 @@
 #include <linux/fs.h>
 #include <pthread.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -249,7 +254,7 @@ static int diskerror(const char *dev)
 
 static int diskfull(const char *dev)
 {
-	long size = 256 << 10;	// 32 requests of 64 KiB in flight: with all 64 tags in use no discard gets in (T-223)
+	long size = 1 << 20;	// 128 requests of 64 KiB in flight, for 64 tags: a discard has tags of its own (T-223)
 	unsigned long long part[2] = { 0, 30 << 20 };
 	char *b = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	int fd = open_disk(dev, O_RDWR | O_DIRECT), i, ended = 0, bad = 0, st;
@@ -382,6 +387,44 @@ static int stophandoff(int secs, int where)
 	return longest < 20000000;
 }
 
+static int lostclaim(int kill_them)
+{
+	int a[2], b[2], fd = open("/sys/module/um/parameters/stop_handoff", O_WRONLY), i, left = 2;
+	char c = 'x';
+	pid_t p[2];
+
+	if (fd < 0 || pipe(a) || pipe(b) || pin(0))
+		return 1;
+	fflush(stdout);
+	for (i = 0; i < 2; i++) {
+		p[i] = fork();
+		if (p[i] < 0)
+			return 1;
+		if (p[i])
+			continue;
+		pin(1);
+		if (i == 0)
+			for (long n = 0; write(a[1], &c, 1) == 1 && read(b[0], &c, 1) == 1; )
+				if (++n == 1000 && write(fd, "3", 1) != 1)
+					break;
+		if (i == 1)
+			while (read(a[0], &c, 1) == 1 && write(b[1], &c, 1) == 1)
+				;
+		_exit(1);
+	}
+	sleep(kill_them ? 5 : 100);
+	for (i = 0; i < 2; i++)
+		kill(p[i], SIGKILL);
+	for (i = 0; i < 200 && left; i++) {
+		while (left && waitpid(-1, NULL, WNOHANG) > 0)
+			left--;
+		usleep(100000);
+	}
+	printf("podos-boot: lostclaim: %d of 2 programs are left %d ms after the kill\n", left, i * 100);
+	fflush(stdout);
+	return left || !kill_them;
+}
+
 int stands_check(const char *line)
 {
 	char dev[32];
@@ -391,6 +434,8 @@ int stands_check(const char *line)
 		return write(open("/sys/module/um/parameters/stand_still", O_WRONLY), "1", 1) != 1;
 	if (sscanf(line, "stophandoff %d %d", &s, &w) == 2)
 		return stophandoff(s, w);
+	if (sscanf(line, "lostclaim %d", &s) == 1)
+		return lostclaim(s);
 	if (sscanf(line, "diskerror %31s", dev) == 1)
 		return diskerror(dev);
 	if (sscanf(line, "diskfull %31s", dev) == 1)

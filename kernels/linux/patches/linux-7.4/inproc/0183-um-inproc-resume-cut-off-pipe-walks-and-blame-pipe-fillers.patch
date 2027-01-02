@@ -1,0 +1,268 @@
+Subject: [PATCH] um: inproc: resume cut-off pipe walks and blame pipe fillers when guest is full
+
+1. When um_held_mark() runs out of its 200 ms budget, high-PID programs stay
+   unmarked until the next periodic walk (up to 10 s later). Resume a cut-off
+   walk on the next mark round from the last reached PID, and report the
+   kernel memory mark, growth, walk reach, and last pick totals in
+   /proc/inproc_memory.
+2. When a program fills pipes until the guest hits mem= while the host still
+   has room, Linux out_of_memory() ignores pipe memory and ends large idle
+   programs. Check um_held_pick_all() on a full guest and end the pipe or
+   socket holder when its weighted buffer use exceeds the largest program.
+
+---
+ arch/um/inproc/held.c   | 81 +++++++++++++++++++++++++++++++++++--------------
+ arch/um/inproc/held.h   |  3 ++
+ arch/um/inproc/memory.c | 66 +++++++++++++++++++++++++++++++++++++++-
+ 3 files changed, 127 insertions(+), 23 deletions(-)
+
+diff --git a/arch/um/inproc/held.c b/arch/um/inproc/held.c
+index 33abfad..c6a9919 100644
+--- a/arch/um/inproc/held.c
++++ b/arch/um/inproc/held.c
+@@ -29,8 +29,9 @@
+ 
+ /* What each had when the host last had its reserve. A walk can end before the last program: up to which PID it came, and when it was */
+ static struct um_held_mark { int pid; u64 born; unsigned long pages; } um_held_marks[256];
+-static int um_nr_held_marks, um_held_reached;
++static int um_nr_held_marks, um_held_reached = INT_MAX;
+ static u64 um_held_when;
++static unsigned long um_held_cuts, um_held_last_sum, um_held_last_best;
+ 
+ static unsigned long um_held_file(struct file *file)
+ {
+@@ -98,16 +99,35 @@ void um_held_forget(void)
+ 	um_held_reached = INT_MAX;
+ }
+ 
++bool um_held_cut(void)
++{
++	return READ_ONCE(um_held_reached) < INT_MAX;
++}
++
++void um_held_stats(int *reached, unsigned long *cuts, unsigned long *sum, unsigned long *best)
++{
++	*reached = READ_ONCE(um_held_reached);
++	*cuts = READ_ONCE(um_held_cuts);
++	*sum = READ_ONCE(um_held_last_sum);
++	*best = READ_ONCE(um_held_last_best);
++}
++
+ void um_held_mark(void)
+ {
+ 	static struct um_held_mark old[ARRAY_SIZE(um_held_marks)];
+-	int nr = 1, n = 0, i, was = um_nr_held_marks;
++	u64 now = ktime_get_ns(), end = now + UM_HELD_BUDGET;
++	bool resume = um_held_reached < INT_MAX && um_held_when && now - um_held_when < 5 * NSEC_PER_SEC;
++	int nr = resume ? um_held_reached + 1 : 1, n = 0, i, was = um_nr_held_marks;
+ 	struct task_struct *t = NULL;
+-	u64 end;
+ 
+ 	memcpy(old, um_held_marks, was * sizeof(*old));
+-	um_held_when = ktime_get_ns();
+-	end = um_held_when + UM_HELD_BUDGET;
++	if (resume) {
++		for (i = 0; i < was; i++)
++			if (old[i].pid <= um_held_reached)
++				um_held_marks[n++] = old[i];
++	} else {
++		um_held_when = now;
++	}
+ 	um_held_reached = INT_MAX;
+ 	for (;;) {
+ 		unsigned long pages;
+@@ -129,6 +149,8 @@ void um_held_mark(void)
+ 			um_held_marks[n++] = (struct um_held_mark){ .pid = task_pid_nr(t), .born = t->start_time, .pages = pages };
+ 		put_task_struct(t);
+ 	}
++	if (um_held_reached < INT_MAX)
++		um_held_cuts++;
+ 	/* who was not reached keeps the mark that it had */
+ 	for (i = 0; i < was && n < ARRAY_SIZE(um_held_marks); i++)
+ 		if (old[i].pid > um_held_reached)
+@@ -136,14 +158,7 @@ void um_held_mark(void)
+ 	um_nr_held_marks = n;
+ }
+ 
+-/*
+- * Who has most of what is new, with a hold on it, and how much that is in *most. NULL when it is not to be explained by this: all together
+- * have less than half of it, or nobody a quarter. Then it is other memory of the kernel, and to end somebody would give nothing back.
+- *
+- * The mark of the kernel can be younger than the last walk. BEFORE: by how much the kernel had grown between the two. Nobody knows who took that, and it
+- * is not new: so nobody who was there at the mark is blamed for that much.
+- */
+-struct task_struct *um_held_pick(unsigned long growth, unsigned long before, u64 marked, unsigned long *most)
++static struct task_struct *um_held_pick_common(unsigned long growth, unsigned long before, u64 marked, bool raw, unsigned long *most)
+ {
+ 	unsigned long sum = 0, best = 0, best_weight = 0;
+ 	u64 end = ktime_get_ns() + UM_HELD_BUDGET;
+@@ -154,15 +169,17 @@ struct task_struct *um_held_pick(unsigned long growth, unsigned long before, u64
+ 		unsigned long pages = um_held_by(t, end), weight;
+ 		int adj = READ_ONCE(t->signal->oom_score_adj);
+ 
+-		for (i = 0; i < um_nr_held_marks; i++)
+-			if (um_held_marks[i].pid == task_pid_nr(t) && um_held_marks[i].born == t->start_time)
+-				break;
+-		if (task_pid_nr(t) > um_held_reached && t->start_time <= um_held_when)
+-			pages = 0;		/* it was there already, and nobody knows what it had: a mark is of a walk before the last */
+-		else if (i < um_nr_held_marks)
+-			pages -= min(pages, um_held_marks[i].pages);
+-		if (t->start_time < marked)
+-			pages -= min(pages, before);
++		if (!raw) {
++			for (i = 0; i < um_nr_held_marks; i++)
++				if (um_held_marks[i].pid == task_pid_nr(t) && um_held_marks[i].born == t->start_time)
++					break;
++			if (task_pid_nr(t) > um_held_reached && t->start_time <= um_held_when)
++				pages = 0;	/* it was there already, and nobody knows what it had */
++			else if (i < um_nr_held_marks)
++				pages -= min(pages, um_held_marks[i].pages);
++			if (t->start_time < marked)
++				pages -= min(pages, before);
++		}
+ 		sum += pages;
+ 		weight = adj < 0 ? pages - pages * -adj / 1000 : pages;
+ 		if (weight > best_weight && !is_global_init(t) && adj != OOM_SCORE_ADJ_MIN) {
+@@ -174,6 +191,8 @@ struct task_struct *um_held_pick(unsigned long growth, unsigned long before, u64
+ 		}
+ 		put_task_struct(t);
+ 	}
++	WRITE_ONCE(um_held_last_sum, sum);
++	WRITE_ONCE(um_held_last_best, best);
+ 	*most = best;
+ 	if (pick && (sum < growth / 2 || best < growth / 4 || best < SZ_16M >> PAGE_SHIFT)) {
+ 		put_task_struct(pick);
+@@ -181,3 +200,21 @@ struct task_struct *um_held_pick(unsigned long growth, unsigned long before, u64
+ 	}
+ 	return pick;
+ }
++
++/*
++ * Who has most of what is new, with a hold on it, and how much that is in *most. NULL when it is not to be explained by this: all together
++ * have less than half of it, or nobody a quarter. Then it is other memory of the kernel, and to end somebody would give nothing back.
++ *
++ * The mark of the kernel can be younger than the last walk. BEFORE: by how much the kernel had grown between the two. Nobody knows who took that, and it
++ * is not new: so nobody who was there at the mark is blamed for that much.
++ */
++struct task_struct *um_held_pick(unsigned long growth, unsigned long before, u64 marked, unsigned long *most)
++{
++	return um_held_pick_common(growth, before, marked, false, most);
++}
++
++/* Who holds most in pipes and sockets right now, ignoring marks: for a guest that is full while the host has room */
++struct task_struct *um_held_pick_all(unsigned long growth, unsigned long *most)
++{
++	return um_held_pick_common(growth, 0, 0, true, most);
++}
+diff --git a/arch/um/inproc/held.h b/arch/um/inproc/held.h
+index 5fe1318..b23b822 100644
+--- a/arch/um/inproc/held.h
++++ b/arch/um/inproc/held.h
+@@ -7,6 +7,9 @@ struct task_struct;
+ 
+ void um_held_mark(void);	/* what each has now is nobody's growth */
+ void um_held_forget(void);	/* nobody has much */
++bool um_held_cut(void);		/* true if the last mark walk did not reach all programs */
++void um_held_stats(int *reached, unsigned long *cuts, unsigned long *sum, unsigned long *best);
+ struct task_struct *um_held_pick(unsigned long growth, unsigned long before, u64 marked, unsigned long *most);
++struct task_struct *um_held_pick_all(unsigned long growth, unsigned long *most);
+ 
+ #endif
+diff --git a/arch/um/inproc/memory.c b/arch/um/inproc/memory.c
+index d8555f0..e570e1f 100644
+--- a/arch/um/inproc/memory.c
++++ b/arch/um/inproc/memory.c
+@@ -738,7 +738,7 @@ static void um_mark_kernel(void)
+ 	if (now < um_kernel_first + UM_KERNEL_SOME) {
+ 		um_held_forget();
+ 		at = um_kernel_first;
+-	} else if (!walked || time_after(jiffies, walked + (um_host_avail < 4 * um_host_low() ? HZ : 10 * HZ))) {
++	} else if (!walked || um_held_cut() || time_after(jiffies, walked + (um_host_avail < 4 * um_host_low() ? HZ : 10 * HZ))) {
+ 		um_held_mark();
+ 		walked = jiffies | 1;
+ 		at = now;
+@@ -1968,6 +1968,33 @@ static void um_end_holder(unsigned long growth)
+ 	um_wait_victim();
+ }
+ 
++/* Largest weighted anon+swap RSS among killable programs, to compare against a pipe/socket holder when the guest is full */
++static long um_largest_rss(void)
++{
++	struct task_struct *t;
++	long best = 0;
++
++	rcu_read_lock();
++	for_each_process(t) {
++		struct task_struct *p = is_global_init(t) ? NULL : find_lock_task_mm(t);
++		long size, weight;
++		int adj;
++
++		if (!p)
++			continue;
++		adj = READ_ONCE(t->signal->oom_score_adj);
++		if (adj != OOM_SCORE_ADJ_MIN && !in_vfork(p) && !mm_flags_test(MMF_OOM_SKIP, p->mm) && !um_ends(t)) {
++			size = get_mm_counter_sum(p->mm, MM_ANONPAGES) + get_mm_counter_sum(p->mm, MM_SWAPENTS);
++			weight = um_weigh(size, adj);
++			if (weight > best)
++				best = weight;
++		}
++		task_unlock(p);
++	}
++	rcu_read_unlock();
++	return best;
++}
++
+ /* End programs until about so many pages are free. All others wait meanwhile: the caller has stopped them. */
+ static void um_memory_oom(unsigned long over, unsigned long growth, unsigned long held)	/* growth: for the host, since the mark; 0: the guest is full. held: it is memory of the kernel that has grown so much */
+ {
+@@ -2000,6 +2027,32 @@ static void um_memory_oom(unsigned long over, unsigned long growth, unsigned lon
+ 		um_end_for_host(growth);
+ 		return;
+ 	}
++	/* guest is full with room on the host: check if pipes or sockets hold more than any single program */
++	{
++		unsigned long kmem = um_kernel_pages();
++
++		kmem -= min(kmem, um_kernel_first);
++		if (kmem >= (SZ_64M >> PAGE_SHIFT)) {
++			unsigned long most = 0;
++			struct task_struct *pick = um_held_pick_all(kmem, &most);
++
++			if (pick) {
++				int adj = READ_ONCE(pick->signal->oom_score_adj);
++				long weight = um_weigh((long)most, adj);
++
++				if (weight > um_largest_rss()) {
++					pr_err("um-memory: %s[%d] has filled pipes or sockets with %lu MiB while the guest is full\n",
++					       pick->comm, task_pid_nr(pick), most >> (20 - PAGE_SHIFT));
++					um_oom_amount = most;
++					um_end_one(pick);
++					put_task_struct(pick);
++					um_wait_victim();
++					return;
++				}
++				put_task_struct(pick);
++			}
++		}
++	}
+ 	/* a crowd of small ones: some more at a time, for each count takes a while */
+ 	while (freed < over + (small ? total / 128 : 0) && time_before(jiffies, end)) {
+ 		int ended = um_end_one(NULL);
+@@ -2894,6 +2947,17 @@ static int um_memory_show(struct seq_file *m, void *unused)
+ 		   um_look_cost / 1000, um_nr_counts, um_nr_stops, um_nr_reclaims, um_nr_ooms, um_host_avail >> (20 - PAGE_SHIFT), um_host_total >> (20 - PAGE_SHIFT));
+ 	seq_printf(m, "cannot be given back: %lu MiB, page cache %lu MiB; the mark for growth is at %lu MiB\n", um_fixed() >> (20 - PAGE_SHIFT), um_soft() >> (20 - PAGE_SHIFT),
+ 		   um_mark >> (20 - PAGE_SHIFT));
++	{
++		unsigned long kmem = um_kernel_pages(), h_cuts, h_sum, h_best;
++		int h_reached;
++
++		um_held_stats(&h_reached, &h_cuts, &h_sum, &h_best);
++		seq_printf(m, "kernel memory: %lu MiB (mark %lu, growth %lu); pipes/sockets walk reached %s (%lu cut off), last pick sum %lu best %lu MiB\n",
++			   kmem >> (20 - PAGE_SHIFT), um_kernel_mark >> (20 - PAGE_SHIFT),
++			   (kmem - min(kmem, um_kernel_mark)) >> (20 - PAGE_SHIFT),
++			   h_reached == INT_MAX ? "all" : "part", h_cuts,
++			   h_sum >> (20 - PAGE_SHIFT), h_best >> (20 - PAGE_SHIFT));
++	}
+ 	seq_printf(m, "of the reclaims: %lu times holes too dear, %lu all offered again, %lu steps of cache, %lu nothing left, %lu out of time; %lu holes in all; the longest round %u ms, %lu over a second, the longest step %u ms (%s)\n",
+ 		   um_nr_dear, um_nr_again, um_nr_steps, um_nr_nothing, um_nr_late, um_nr_holes, jiffies_to_msecs(um_round_most), um_nr_slow,
+ 		   jiffies_to_msecs(um_step_most), um_step_worst);
