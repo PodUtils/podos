@@ -1,0 +1,208 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: seccomp: add uml_stubfd=0 option to drop memory FD between batches
+
+In seccomp mode, each stub holds the physical memory file as FD 3 for
+its lifetime (patch 0016). Add the boot option uml_stubfd=0 (default 1)
+so operators who want no guest memory FD open in the stub between
+batches can opt in.
+
+When uml_stubfd=0:
+- stub_exe closes the physical memory FD after mapping stub code and
+  data, leaving only the signalling socket open (FD 0, or 1022 with
+  hostdev=).
+- get_stub_fd() sends the physical memory FD with SCM_RIGHTS for each
+  batch that maps, and run_batch() closes it after the batch.
+- seccomp_filter_install() accepts mmap() on FDs 1..STUB_MAX_FDS
+  (rejecting FD 0 and any FD above STUB_MAX_FDS) instead of FD 3 only.
+
+When uml_stubfd=1 (the default), behavior and filter rules do not
+change.
+
+Origin: podos, GitHub #40 ask 3 / T-078.
+---
+ arch/um/include/shared/os.h             |  1 +
+ arch/um/include/shared/skas/stub-data.h |  1 +
+ arch/um/kernel/skas/stub.c              |  8 ++++----
+ arch/um/kernel/skas/stub_exe.c          | 30 ++++++++++++++++++++----------
+ arch/um/os-Linux/skas/mem.c             |  2 +-
+ arch/um/os-Linux/skas/process.c         | 27 ++++++++++++++++++++++++---
+ 6 files changed, 50 insertions(+), 19 deletions(-)
+
+diff --git a/arch/um/include/shared/os.h b/arch/um/include/shared/os.h
+--- a/arch/um/include/shared/os.h
++++ b/arch/um/include/shared/os.h
+@@ -213,4 +213,5 @@ extern int os_seccomp_wanted(void);
+ extern int os_seccomp_never(void);
++extern int uml_stubfd;
+ 
+ /* hostcheck.c */
+ extern void os_host_check(int ncpus_given);
+diff --git a/arch/um/include/shared/skas/stub-data.h b/arch/um/include/shared/skas/stub-data.h
+--- a/arch/um/include/shared/skas/stub-data.h
++++ b/arch/um/include/shared/skas/stub-data.h
+@@ -49,6 +49,7 @@ struct stub_init_data {
+ 	int hostdev;	/* the stub makes other calls, too (hostdev_kern.c) */
+ 	int threads;	/* the stub makes threads (uml_threads=) */
+ 	int no_filter;	/* ptrace mode: the host refuses a filter (os_host_check()) */
++	int seccomp_physmem;	/* seccomp mode: keep STUB_PHYSMEM_FD open (uml_stubfd=) */
+ 
+ 	unsigned long stub_start;
+ 
+diff --git a/arch/um/kernel/skas/stub.c b/arch/um/kernel/skas/stub.c
+--- a/arch/um/kernel/skas/stub.c
++++ b/arch/um/kernel/skas/stub.c
+@@ -171,12 +171,12 @@ static __always_inline long run_batch(struct stub_data *d)
+ 
+ 	/* Try running queued syscalls. */
+ 	res = syscall_handler(d, fd_map);
+-	if (res >= 0)
+-		__atomic_store_n(&d->batch, 0, __ATOMIC_RELEASE);
+-
+ 	while (num_fds)
+ 		if (fd_map[--num_fds] >= 0)
+ 			stub_syscall2(__NR_close, fd_map[num_fds], 0);
++
++	if (res >= 0)
++		__atomic_store_n(&d->batch, 0, __ATOMIC_RELEASE);
+ 
+ 	return res;
+ }
+diff --git a/arch/um/kernel/skas/stub_exe.c b/arch/um/kernel/skas/stub_exe.c
+--- a/arch/um/kernel/skas/stub_exe.c
++++ b/arch/um/kernel/skas/stub_exe.c
+@@ -442,7 +442,7 @@ enum {
+ #if __BITS_PER_LONG > 32
+ 	SSF_FLAGS_HI, SSF_FLAGS_HI_OK,
+ #endif
+-	SSF_FD, SSF_FD_OK,
++	SSF_FD, SSF_FD_LO, SSF_FD_OK,
+ #if __BITS_PER_LONG > 32
+ 	SSF_ADDR_HI, SSF_ADDR_HI_OK, SSF_ADDR_HI_ST,
+ 	SSF_LEN_HI, SSF_LEN_HI_OK, SSF_LEN_HI_X,
+@@ -485,7 +485,8 @@ enum {
+ 	BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K, (k), SSF_J(at, SSF_DENY), \
+ 		 SSF_J(at, no))
+ 
+-static __always_inline long seccomp_filter_install(unsigned long stub_start, int hostdev, int threads)
++static __always_inline long seccomp_filter_install(unsigned long stub_start, int hostdev,
++						   int threads, int physmem)
+ {
+ 	struct sock_filter filter[SSF_LEN_ALL] = {
+ 		/* A call from outside the stub code page is a guest call */
+@@ -590,12 +591,17 @@ static __always_inline long seccomp_filter_install(unsigned long stub_start, int
+ 					    SSF_FD, SSF_DENY),
+ #endif
+ 		/*
+-		 * mmap(): the physical memory FD only. The host uses the low
+-		 * 32 bits of the FD argument.
++		 * mmap(): with physmem=1, STUB_PHYSMEM_FD only; with physmem=0
++		 * (uml_stubfd=0), the FDs passed by recvmsg() (1..STUB_MAX_FDS).
++		 * The host uses the low 32 bits of the FD argument.
+ 		 */
+ 		[SSF_FD] = SSF_LD(SSF_ARG(4, 0)),
+-		[SSF_FD_OK] = SSF_JEQ(SSF_FD_OK, STUB_PHYSMEM_FD,
+-				      SSF_RANGE, hostdev ? SSF_RANGE : SSF_DENY),
++		[SSF_FD_LO] = SSF_JEQ(SSF_FD_LO, 0,
++				      hostdev ? SSF_RANGE : SSF_DENY, SSF_FD_OK),
++		[SSF_FD_OK] = BPF_JUMP(BPF_JMP | (physmem ? BPF_JEQ : BPF_JGT) | BPF_K,
++				       physmem ? STUB_PHYSMEM_FD : STUB_MAX_FDS,
++				       SSF_J(SSF_FD_OK, (hostdev || physmem) ? SSF_RANGE : SSF_DENY),
++				       SSF_J(SSF_FD_OK, (hostdev || !physmem) ? SSF_RANGE : SSF_DENY)),
+ 
+ 		/*
+ 		 * mmap() and munmap(): addr + length <= stub_start. The
+@@ -743,7 +750,7 @@ noinline static void real_init(void)
+ 	 * In SECCOMP mode, we only need the signalling FD and the physical
+ 	 * memory FD (the FD of the stub data) from now on.
+ 	 */
+-	if (init_data.seccomp) {
++	if (init_data.seccomp && init_data.seccomp_physmem) {
+ 		int mem = init_data.hostdev ? STUB_HOSTDEV_PHYSMEM_FD : STUB_PHYSMEM_FD;
+ 		int sock = init_data.hostdev ? STUB_HOSTDEV_SOCK_FD : STUB_SOCK_FD;
+ 
+@@ -859,7 +866,8 @@ noinline static void real_init(void)
+ 	 * SIGSTOP.
+ 	 */
+ 	if (init_data.seccomp) {
+-		if (seccomp_filter_install(init_data.stub_start, init_data.hostdev, init_data.threads) != 0)
++		if (seccomp_filter_install(init_data.stub_start, init_data.hostdev,
++					   init_data.threads, init_data.seccomp_physmem) != 0)
+ 			stub_syscall1(__NR_exit, 21);
+ 
+ 		/* Fall through, the exit syscall will cause SIGSYS */
+diff --git a/arch/um/os-Linux/skas/mem.c b/arch/um/os-Linux/skas/mem.c
+--- a/arch/um/os-Linux/skas/mem.c
++++ b/arch/um/os-Linux/skas/mem.c
+@@ -229,7 +229,7 @@ static int get_stub_fd(struct mm_id *mm_idp, int fd)
+ 	/* Find an FD slot (or flush and use first) */
+ 
+ 	/* In seccomp mode the stub holds the physical memory FD: nothing to send */
+-	if (using_seccomp && fd == physmem_fd_get())
++	if (using_seccomp && uml_stubfd && fd == physmem_fd_get())
+ 		return STUB_FD_PHYSMEM;
+ 
+ 	/* Already crashed, value does not matter */
+diff --git a/arch/um/os-Linux/skas/process.c b/arch/um/os-Linux/skas/process.c
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -435,6 +435,7 @@ static int userspace_tramp(void *data)
+ 		.hostdev = uml_hostdev,
+ 		.threads = um_max_slots > 1,
+ 		.no_filter = stub_no_filter,
++		.seccomp_physmem = uml_stubfd,
+ 		.stub_start = STUB_START,
+ 		.host_vdso_min = task_size,
+ 		.host_random = host_random(),
+@@ -584,6 +585,7 @@ extern unsigned long task_size;
+  * The default spins only when the host has a spare CPU for each side.
+  */
+ unsigned int uml_spin = ~0U;
++int uml_stubfd = 1;
+ 
+ /*
+  * CPU pairing (seccomp mode): UML CPU i runs on host CPU pair_cpu[2i] and the
+@@ -722,6 +723,24 @@ static void pair_stub(struct mm_id *mm_id)
+ 	pair_pin(mm_id->tid, pair_cpu[2 * cpu + 1]);
+ }
+ 
++static int __init uml_stubfd_setup(char *line, int *add)
++{
++	*add = 0;
++	if (!strcmp(line, "0"))
++		uml_stubfd = 0;
++	else if (!strcmp(line, "1"))
++		uml_stubfd = 1;
++	else
++		os_refuse(1, "uml_stubfd", "invalid value '%s', expected 0 or 1", line);
++	return 0;
++}
++
++__uml_setup("uml_stubfd=", uml_stubfd_setup,
++"uml_stubfd=0|1\n"
++"    In seccomp mode, keep the physical memory FD open in each stub (default 1).\n"
++"    With 0, pass the FD per mapping batch and close it after the batch.\n\n"
++);
++
+ static int __init uml_spin_setup(char *line, int *add)
+ {
+ 	char *end;
+@@ -880,7 +896,9 @@ int start_userspace(struct mm_id *mm_id)
+ 			uml_spin = os_host_cpus() >= uml_ncpus ? 1000 : 0;
+ 		}
+ 		proc_data->futex = FUTEX_IN_CHILD;
+-		proc_data->seccomp_physmem = 1;
++		if (uml_hostdev && !uml_stubfd)
++			os_refuse(1, "uml_stubfd", "uml_stubfd=0 cannot be used with hostdev=");
++		proc_data->seccomp_physmem = uml_stubfd;
+ 		proc_data->hostdev = uml_hostdev;
+ 		proc_data->spin = uml_spin;
+ 		proc_data->kern_sleeping = 0;
+@@ -1019,7 +1035,7 @@ int os_stub_clone(struct mm_id *first, struct mm_id *id)
+ 	if (um_test_kind == 'd' && um_test_slot == id->slot)
+ 		memset(ss + 1, 0xff, sizeof(unsigned long));
+ 	d->futex = FUTEX_IN_CHILD;
+-	d->seccomp_physmem = 1;
++	d->seccomp_physmem = uml_stubfd;
+ 	d->hostdev = uml_hostdev;
+ 	d->spin = uml_spin;
+ 	/* It has the segment bases of the thread that made it: set both at its first run */

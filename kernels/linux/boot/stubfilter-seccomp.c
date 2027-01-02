@@ -44,6 +44,7 @@
 #define __BITS_PER_LONG 64
 #define UM_SECCOMP_ARCH_NATIVE AUDIT_ARCH_X86_64
 #define STUB_MMAP_NR __NR_mmap
+#define STUB_MAX_FDS 4
 #define STUB_PHYSMEM_FD 3
 #define STUB_SOCK_FD 0
 #define STUB_HOSTDEV_PHYSMEM_FD 1023
@@ -191,6 +192,16 @@ static const struct tcase hostdev_cases[] = {
 	{ "hostdev: ioctl from libc", FROM_LIBC, TRAP, __NR_ioctl, { 3, 0, 0 } },
 };
 
+// A stub with uml_stubfd=0: mmap() permits FDs 1..STUB_MAX_FDS only (not FD 0 or > STUB_MAX_FDS).
+static const struct tcase stubfd0_cases[] = {
+	{ "stubfd=0: mmap fd 1", FROM_STUB, ALLOW, __NR_mmap, { BELOW_HI, PG, 3, MAPF, 1 } },
+	{ "stubfd=0: mmap fd 3", FROM_STUB, ALLOW, __NR_mmap, { BELOW_HI, PG, 3, MAPF, 3 } },
+	{ "stubfd=0: mmap fd 4", FROM_STUB, ALLOW, __NR_mmap, { BELOW_HI, PG, 3, MAPF, 4 } },
+	{ "stubfd=0: mmap fd 0", FROM_STUB, KILL, __NR_mmap, { BELOW_HI, PG, 3, MAPF, 0 } },
+	{ "stubfd=0: mmap fd 5", FROM_STUB, KILL, __NR_mmap, { BELOW_HI, PG, 3, MAPF, 5 } },
+	{ "stubfd=0: mmap fd 1 over stub", FROM_STUB, KILL, __NR_mmap, { STUB_ADDR, PG, 3, MAPF, 1 } },
+};
+
 static long arg(long v)
 {
 	if (v == WORD)
@@ -210,7 +221,7 @@ static void on_sigsys(int sig)
 }
 
 // A child: the filter, then the call, then SIGILL.
-static int run(const struct tcase *c, int hostdev, int threads)
+static int run(const struct tcase *c, int hostdev, int threads, int physmem)
 {
 	long a[5];
 	int st, i;
@@ -226,7 +237,7 @@ static int run(const struct tcase *c, int hostdev, int threads)
 		signal(SIGSYS, on_sigsys);
 		for (i = 0; i < 5; i++)
 			a[i] = arg(c->a[i]);
-		if (seccomp_filter_install(STUB_ADDR, hostdev, threads) != 0)
+		if (seccomp_filter_install(STUB_ADDR, hostdev, threads, physmem) != 0)
 			_exit(3);
 		if (c->from == FROM_STUB)
 			stub(c->nr, a[0], a[1], a[2], a[3], a[4]);
@@ -259,7 +270,8 @@ int main(void)
 	int st, got, ok, fail = 0, sv[2], memfd;
 	const size_t n = sizeof(cases) / sizeof(cases[0]);
 	const size_t t = n + sizeof(thread_cases) / sizeof(thread_cases[0]);
-	const size_t all = t + sizeof(hostdev_cases) / sizeof(hostdev_cases[0]);
+	const size_t h = t + sizeof(hostdev_cases) / sizeof(hostdev_cases[0]);
+	const size_t all = h + sizeof(stubfd0_cases) / sizeof(stubfd0_cases[0]);
 	size_t i;
 	void *s;
 
@@ -283,9 +295,12 @@ int main(void)
 	}
 	stub = (tramp_fn)s;
 	for (i = 0; i < all; i++) {
-		const struct tcase *c = i < n ? &cases[i] : i < t ? &thread_cases[i - n] : &hostdev_cases[i - t];
+		const struct tcase *c = i < n ? &cases[i] :
+					i < t ? &thread_cases[i - n] :
+					i < h ? &hostdev_cases[i - t] :
+					&stubfd0_cases[i - h];
 
-		st = run(c, i >= t, i >= n && i < t);
+		st = run(c, i >= t && i < h, i >= n && i < t, i < h);
 		got = outcome(st);
 		ok = c->expect == ANY ? got != -1 && got != KILL : got == c->expect;
 		if (ok) {

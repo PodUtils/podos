@@ -7,6 +7,7 @@
 #include "pvm-vm.h"
 
 #include <errno.h>
+#include <linux/perf_event.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -26,7 +27,7 @@ static double now(void)
 	return t.tv_sec + t.tv_nsec / 1e9;
 }
 
-static volatile int stop;
+static int stop;
 
 // The vCPU goes from user mode to supervisor mode and back in the switcher, which
 // writes the PVCS each time and never comes to the host for it.
@@ -42,13 +43,13 @@ static void *spin(void *arg)
 	unsigned long starts = 0;
 
 	pin(1);
-	while (!stop) {
+	while (!__atomic_load_n(&stop, __ATOMIC_ACQUIRE)) {
 		int end = vm_user(v, 0x33, G_USER + 0x100);
 
-		while (end == END_SIGNAL && !stop)
+		while (end == END_SIGNAL && !__atomic_load_n(&stop, __ATOMIC_ACQUIRE))
 			end = vm_run(v);
 		// The PVCS was gone: tell the vCPU again where it is.
-		if (end != END_SIGNAL && !stop)
+		if (end != END_SIGNAL && !__atomic_load_n(&stop, __ATOMIC_ACQUIRE))
 			spin_setup(v);
 		starts++;
 	}
@@ -68,7 +69,7 @@ static int slots(void)
 
 	if (vm_open(&v))
 		return 1;
-	stop = 0;
+	__atomic_store_n(&stop, 0, __ATOMIC_RELEASE);
 	alarm_on(5000);
 	spin_setup(&v);
 	pthread_create(&t, NULL, spin, &v);
@@ -86,7 +87,7 @@ static int slots(void)
 		if (n % 4 == 3)
 			madvise(v.mem + G_PVCS, 4096, MADV_DONTNEED);
 	}
-	stop = 1;
+	__atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
 	pthread_join(t, &starts);
 	alarm_on(0);
 	pthread_sigmask(SIG_UNBLOCK, &alarm, NULL);
@@ -223,6 +224,14 @@ static void fuzz_step(struct vm *v)
 	case 3:
 		vm_call(v, HC_LOAD_PGTBL + rnd() % 10, odd(), odd(), odd(), NULL);
 		break;
+	case 6: // TLB invalidation and linear-address range edge cases (0055..0057)
+		if (rnd() & 1)
+			vm_call(v, HC_TLB_INVLPG, odd(), 0, 0, NULL);
+		else if (rnd() & 1)
+			vm_call(v, HC_TLB_FLUSH_CURRENT, 0, 0, 0, NULL);
+		else
+			vm_call(v, HC_WRMSR, PVM_RANGE, odd(), 0, NULL);
+		break;
 	case 4: // a halted vCPU waits for a signal; the TLS entries need the present bit
 		vm_call(v, HC_LOAD_TLS, odd() | 1ull << 47, odd() | 1ull << 47 | 1ull << 54, odd(), NULL);
 		vm_call(v, HC_LOAD_GS, rnd() & 0xff, 0, 0, NULL);
@@ -287,10 +296,187 @@ static int fuzz(void)
 	return steps == 0;
 }
 
+// 0057: narrowing MSR_PVM_LINEAR_ADDRESS_RANGE must be refused and leave the
+// active range unchanged; writing 0 or the default range succeeds.
+static int range(void)
+{
+	struct vm v;
+	uint64_t def = 0, cur = 0;
+	int64_t r = -1;
+	int bad = 0;
+
+	if (vm_open(&v))
+		return 1;
+	vm_setup(&v);
+	if (vm_msr(&v, PVM_RANGE, &def))
+		bad = 1;
+	if (vm_call(&v, HC_WRMSR, PVM_RANGE, 0, 0, &r) != P_CALL || r != 0 ||
+	    vm_msr(&v, PVM_RANGE, &cur) || cur != def)
+		bad = 1;
+	if (vm_call(&v, HC_WRMSR, PVM_RANGE, def, 0, &r) != P_CALL || r != 0 ||
+	    vm_msr(&v, PVM_RANGE, &cur) || cur != def)
+		bad = 1;
+	if (!bad) {
+		uint64_t s4 = def & 0x1ff, e4 = (def >> 16) & 0x1ff;
+		uint64_t s5 = (def >> 32) & 0x1ff, e5 = (def >> 48) & 0x1ff;
+		uint64_t narrow[3];
+		int n = 0;
+
+		if (e4 > s4 + 1) {
+			narrow[n++] = (def & ~0x1ffULL) | (s4 + 1);
+			narrow[n++] = (def & ~(0x1ffULL << 16)) | ((e4 - 1) << 16);
+		}
+		if (v.la57 && e5 > s5 + 1)
+			narrow[n++] = (def & ~(0x1ffULL << 48)) | ((e5 - 1) << 48);
+		for (int i = 0; i < n; i++) {
+			r = 0;
+			if (vm_call(&v, HC_WRMSR, PVM_RANGE, narrow[i], 0, &r) != P_CALL ||
+			    r == 0 || vm_msr(&v, PVM_RANGE, &cur) || cur != def) {
+				printf("podos-pvm: stress range: narrow %#llx gave %lld, cur %#llx\n",
+				       (unsigned long long)narrow[i], (long long)r, (unsigned long long)cur);
+				bad = 1;
+			}
+		}
+	}
+	vm_close(&v);
+	return bad;
+}
+
+// Read one 64-bit word at GVA from guest user mode via G_USER + 0x200.
+static int user_read64(struct vm *v, uint64_t gva, uint64_t *val)
+{
+	struct pvcs *p = vm_pvcs(v);
+	struct kvm_regs r = {.rip = G_RETU, .rsp = G_STACK + 0x800, .rdi = gva, .rflags = 2};
+
+	p->user_cs = 0x33;
+	p->user_ss = 0x2b;
+	p->vector = 0x100;
+	p->eflags = 0x202;
+	p->rip = p->rcx = G_USER + 0x200;
+	p->r11 = 0x202;
+	if (ioctl(v->vcpu, KVM_SET_REGS, &r) || vm_run(v) != P_SYSCALL)
+		return 1;
+	if (ioctl(v->vcpu, KVM_GET_REGS, &r))
+		return 1;
+	*val = r.rax;
+	return 0;
+}
+
+// Write 64 bits from guest supervisor mode so KVM traps writes to guest PTs.
+static int guest_write64(struct vm *v, uint64_t gva, uint64_t val)
+{
+	struct kvm_regs r = {.rip = G_CALL + 0x20, .rsp = G_STACK + 0x800, .rdi = gva, .rsi = val, .rflags = 2};
+
+	return ioctl(v->vcpu, KVM_SET_REGS, &r) || vm_run(v) != P_CALL;
+}
+
+// 0055 and 0056: PCID flush on invalid shadow root and invlpg across evicted PCIDs.
+static int pcid(void)
+{
+	enum { G_DATA = 0x18000, G_ALT = 0x19000 };
+	const uint64_t val_a = 0x1111222233334444ULL, val_b = 0x5555666677778888ULL;
+	const uint64_t pte_gva = G_PT + (G_DATA >> 12) * 8;
+	struct vm v;
+	struct kvm_sregs s;
+	uint64_t got = 0, mode;
+	int bad = 0;
+
+	if (vm_open(&v))
+		return 1;
+	vm_setup(&v);
+	// mov (%rdi), %rax; syscall (user) and mov %rsi, (%rdi); out 0x10; jmp . (super)
+	memcpy(v.mem + G_USER + 0x200, "\x48\x8b\x07\x0f\x05", 5);
+	memcpy(v.mem + G_CALL + 0x20, "\x48\x89\x37\xe6\x10\xeb\xfe", 7);
+	*(uint64_t *)(v.mem + G_DATA) = val_a;
+	*(uint64_t *)(v.mem + G_ALT) = val_b;
+	((uint64_t *)(v.mem + G_PT))[G_DATA >> 12] = G_DATA | 7;
+	if (ioctl(v.vcpu, KVM_GET_SREGS, &s))
+		return vm_close(&v), 1;
+	s.cr4 |= 1ULL << 17; // CR4.PCIDE
+	if (ioctl(v.vcpu, KVM_SET_SREGS, &s)) {
+		printf("podos-pvm: stress pcid: no CR4.PCIDE, skipped\n");
+		vm_close(&v);
+		return 0;
+	}
+	mode = (uint64_t)v.la57 << 1;
+	// 0055: flush PCID 1 after evicting its shadow root via other PCIDs.
+	bad |= vm_call(&v, HC_LOAD_PGTBL, mode | 1, G_TOP | 1, 0, NULL) != P_CALL;
+	bad |= user_read64(&v, G_DATA, &got) || got != val_a;
+	for (uint64_t p = 2; p <= 7; p++)
+		bad |= vm_call(&v, HC_LOAD_PGTBL, mode | 1, G_TOP2 | p, 0, NULL) != P_CALL;
+	bad |= guest_write64(&v, pte_gva, G_ALT | 7);
+	bad |= vm_call(&v, HC_LOAD_PGTBL, mode | 1, G_TOP | 1, 0, NULL) != P_CALL;
+	bad |= user_read64(&v, G_DATA, &got) || got != val_b;
+	if (bad)
+		printf("podos-pvm: stress pcid: 0055 flush missed (got %#llx)\n", (unsigned long long)got);
+	// 0056: populate PCIDs 1..6 (> prev_roots), remap, invlpg, return NOFLUSH to PCID 1.
+	bad |= guest_write64(&v, pte_gva, G_DATA | 7);
+	for (uint64_t p = 1; p <= 6; p++) {
+		bad |= vm_call(&v, HC_LOAD_PGTBL, mode | 1, (p & 1 ? G_TOP : G_TOP2) | p, 0, NULL) != P_CALL;
+		bad |= user_read64(&v, G_DATA, &got) || got != val_a;
+	}
+	bad |= guest_write64(&v, pte_gva, G_ALT | 7);
+	bad |= vm_call(&v, HC_TLB_INVLPG, G_DATA, 0, 0, NULL) != P_CALL;
+	bad |= vm_call(&v, HC_LOAD_PGTBL, mode, G_TOP | 1, 0, NULL) != P_CALL;
+	bad |= user_read64(&v, G_DATA, &got) || got != val_b;
+	if (bad)
+		printf("podos-pvm: stress pcid: 0056 invlpg missed evicted PCID (got %#llx)\n",
+		       (unsigned long long)got);
+	vm_close(&v);
+	return bad;
+}
+
+// 0054: fire PMU NMIs while the vCPU spins through the switcher.
+static int nmi(void)
+{
+	struct perf_event_attr pe = {.type = PERF_TYPE_HARDWARE, .size = sizeof(pe),
+				     .config = PERF_COUNT_HW_CPU_CYCLES, .sample_period = 20000};
+	struct vm v;
+	pthread_t t;
+	sigset_t alarm;
+	void *starts = NULL;
+	double end;
+	int pfd;
+
+	pfd = (int)syscall(SYS_perf_event_open, &pe, -1, 1, -1, 0);
+	if (pfd < 0) {
+		printf("podos-pvm: stress nmi: skipped (no PMU: %s)\n", strerror(errno));
+		return 0;
+	}
+	if (vm_open(&v)) {
+		close(pfd);
+		return 1;
+	}
+	__atomic_store_n(&stop, 0, __ATOMIC_RELEASE);
+	spin_setup(&v);
+	sigemptyset(&alarm);
+	sigaddset(&alarm, SIGALRM);
+	pthread_sigmask(SIG_BLOCK, &alarm, NULL);
+	alarm_on(2000);
+	if (pthread_create(&t, NULL, spin, &v)) {
+		alarm_on(0);
+		pthread_sigmask(SIG_UNBLOCK, &alarm, NULL);
+		close(pfd);
+		vm_close(&v);
+		return 1;
+	}
+	for (end = now() + 2.0; now() < end;)
+		usleep(20000);
+	__atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
+	pthread_join(t, &starts);
+	alarm_on(0);
+	pthread_sigmask(SIG_UNBLOCK, &alarm, NULL);
+	close(pfd);
+	vm_close(&v);
+	printf("podos-pvm: stress nmi: PMU NMI active, %lu starts of the vCPU\n", (unsigned long)starts);
+	return starts == NULL;
+}
+
 int run_stress(void)
 {
 	static const struct { const char *name; int (*run)(void); } t[] = {
-		{"slots", slots}, {"reap", reap}, {"fuzz", fuzz},
+		{"slots", slots}, {"reap", reap}, {"range", range}, {"pcid", pcid},
+		{"nmi", nmi}, {"fuzz", fuzz},
 	};
 	int bad = 0;
 

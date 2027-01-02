@@ -1,0 +1,94 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: PVM: Stop the vCPU when a user-return MSR fails
+
+pvm_prepare_switch_to_guest() dropped the return value of each
+kvm_set_user_return_msr() call. When the host refuses LSTAR or the
+compatibility entry MSR, the guest could enter the switcher with the
+previous syscall target still active.
+
+Check each kvm_set_user_return_msr() call. On failure, unwind the
+loaded guest CPU state with pvm_prepare_switch_to_host(), request a
+triple fault, and refuse to enter the switcher in pvm_vcpu_run() or
+touch hardware GS in handle_hc_load_gs().
+
+Found by reading (T-116). podos change.
+
+---
+ arch/x86/kvm/pvm/pvm.c | 37 +++++++++++++++++++++++++++++++------
+ 1 file changed, 31 insertions(+), 6 deletions(-)
+
+diff --git a/arch/x86/kvm/pvm/pvm.c b/arch/x86/kvm/pvm/pvm.c
+--- a/arch/x86/kvm/pvm/pvm.c
++++ b/arch/x86/kvm/pvm/pvm.c
+@@ -508,6 +508,9 @@ static inline void host_gdt_restore_tls(void)
++static void pvm_prepare_switch_to_host(struct vcpu_pvm *pvm);
++
+ static void pvm_prepare_switch_to_guest(struct kvm_vcpu *vcpu)
+ {
+ 	struct vcpu_pvm *pvm = to_pvm(vcpu);
++	int err;
+ 
+ 	if (pvm->loaded_cpu_state)
+ 		return;
+@@ -544,13 +545,22 @@ static void pvm_prepare_switch_to_guest(struct kvm_vcpu *vcpu)
+ 
+ 	set_cpuid_intercept(vcpu);
+ 
+-	kvm_set_user_return_msr(0, (u64)entry_SYSCALL_64_switcher, -1ull);
+-	kvm_set_user_return_msr(1, pvm->msr_tsc_aux, -1ull);
+-	if (ia32_enabled()) {
++	err = kvm_set_user_return_msr(0, (u64)entry_SYSCALL_64_switcher, -1ull);
++	if (!err)
++		err = kvm_set_user_return_msr(1, pvm->msr_tsc_aux, -1ull);
++	if (!err && ia32_enabled()) {
+ 		if (is_intel)
+-			kvm_set_user_return_msr(2, GDT_ENTRY_INVALID_SEG, -1ull);
++			err = kvm_set_user_return_msr(2, GDT_ENTRY_INVALID_SEG, -1ull);
+ 		else
+-			kvm_set_user_return_msr(2, (u64)entry_SYSCALL32_ignore, -1ull);
++			err = kvm_set_user_return_msr(2, (u64)entry_SYSCALL32_ignore, -1ull);
++	}
++	if (unlikely(err)) {
++		/*
++		 * Never enter the switcher with a prior syscall target active.
++		 * KVM's user-return notifier restores any earlier slot on exit.
++		 */
++		pvm_prepare_switch_to_host(pvm);
++		kvm_make_request(KVM_REQ_TRIPLE_FAULT, vcpu);
+ 	}
+ }
+ 
+@@ -1944,10 +1955,15 @@ static int handle_hc_load_gs(struct kvm_vcpu *vcpu, unsigned short sel)
+ 	 * the guest value.  Save the original guest MSR_GS_BASE if it is
+ 	 * already the guest state.
+ 	 */
+-	if (!pvm->loaded_cpu_state)
++	if (!pvm->loaded_cpu_state) {
+ 		pvm_prepare_switch_to_guest(vcpu);
+-	else
++		if (unlikely(!pvm->loaded_cpu_state)) {
++			preempt_enable();
++			return 1;
++		}
++	} else {
+ 		__save_gs_base(pvm);
++	}
+ 
+ 	/*
+ 	 * Load sel into %gs, which also changes the hardware MSR_KERNEL_GS_BASE.
+@@ -2790,6 +2806,15 @@ static fastpath_t pvm_vcpu_run(struct kvm_vcpu *vcpu, u64 run_flags)
+ 	if (pvm->non_pvm_mode)
+ 		return EXIT_FASTPATH_NONE;
+ 
++	/*
++	 * Refuse to enter the switcher if pvm_prepare_switch_to_guest() failed
++	 * to program the user-return MSRs and unwound the guest CPU state.
++	 */
++	if (unlikely(!pvm->loaded_cpu_state)) {
++		kvm_make_request(KVM_REQ_TRIPLE_FAULT, vcpu);
++		return EXIT_FASTPATH_NONE;
++	}
++
+ 	/*
+ 	 * Per to PVM specification, if the GPC of PVCS is invalid, meaning
+ 	 * 'pvcs_gpc.khva' is NULL, then 'pvm->msr_vcpu_struct' must also be

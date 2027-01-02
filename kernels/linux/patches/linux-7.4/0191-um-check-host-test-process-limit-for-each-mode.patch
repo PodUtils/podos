@@ -1,0 +1,119 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] um: check-host: test the process limit for each mode
+
+In --check-host, uml_seccomp_mode is 0 so need_tasks() probed only
+FEW_PTRACE (3) processes and reported mode seccomp ok and mode inproc
+ok on a host that had room for only 3 processes.
+
+Probe up to FEW_INPROC processes once in --check-host, record how many
+forks succeeded, and evaluate each mode against its own minimum
+(FEW_INPROC, FEW_SECCOMP, FEW_PTRACE).
+
+Origin: podos, T-336 (2026-12-26 reader finding on 0131/0177).
+---
+ arch/um/os-Linux/hostcheck.c | 47 ++++++++++++++++++++++++++++++------
+ 1 file changed, 39 insertions(+), 8 deletions(-)
+
+diff --git a/arch/um/os-Linux/hostcheck.c b/arch/um/os-Linux/hostcheck.c
+--- a/arch/um/os-Linux/hostcheck.c
++++ b/arch/um/os-Linux/hostcheck.c
+@@ -498,13 +498,10 @@ int __init os_host_uses_seccomp(void)
+ 	return uml_seccomp_mode;
+ }
+ 
+-static int __init need_tasks(void)
++static int __init probe_tasks(int few, int *got_err)
+ {
+-	int pids[FEW_INPROC], n, i, err = 0, few = uml_seccomp_mode ? FEW_SECCOMP : FEW_PTRACE;
++	int pids[FEW_INPROC], n, i, err = 0;
+ 
+-#ifdef CONFIG_UML_INPROC
+-	few = FEW_INPROC;
+-#endif
+ 	for (n = 0; n < few; n++) {
+ 		pids[n] = fork();
+ 		if (!pids[n]) {
+@@ -521,12 +518,25 @@ static int __init need_tasks(void)
+ 		kill(pids[i], SIGKILL);
+ 	for (i = 0; i < n; i++)
+ 		CATCH_EINTR(waitpid(pids[i], NULL, 0));
++	if (got_err)
++		*got_err = err;
++	return n;
++}
++
++static int __init need_tasks(void)
++{
++	int n, err = 0, few = uml_seccomp_mode ? FEW_SECCOMP : FEW_PTRACE;
++
++#ifdef CONFIG_UML_INPROC
++	few = FEW_INPROC;
++#endif
++	n = probe_tasks(few, &err);
+ 	if (!err)
+ 		return 0;
+ 	if (tasks_left >= 0)
+ 		refused("fork() after %d processes: %s (%s: %lld), and a guest needs %d; raise the limit", n, strerror(err), tasks_by, tasks_max, few);
+ 	else
+ 		refused("fork() after %d processes: %s, and a guest needs %d; raise the limit of processes", n, strerror(err), few);
+ 	return UML_EXIT_SHORT;
+ }
+ 
+@@ -661,18 +672,35 @@ static void __init __attribute__((noreturn)) check_host(void)
+ 	static const struct {
+ 		const char *name;
+ 		int mode;
+-	} modes[] = { { "inproc", MODE_INPROC }, { "seccomp", MODE_SECCOMP }, { "ptrace", MODE_PTRACE } };
++		int min_tasks;
++	} modes[] = {
++		{ "inproc", MODE_INPROC, FEW_INPROC },
++		{ "seccomp", MODE_SECCOMP, FEW_SECCOMP },
++		{ "ptrace", MODE_PTRACE, FEW_PTRACE },
++	};
+ #ifdef CONFIG_UML_INPROC
+ 	const int own = MODE_INPROC;
+ #elif defined(CONFIG_SMP)
+ 	const int own = MODE_SECCOMP | MODE_PTRACE;
+ #else
+ 	const int own = MODE_PTRACE;
+ #endif
+-	int code[NEEDS], killed[NEEDS], i, m, end = -1, worst;
++	int code[NEEDS], killed[NEEDS], i, m, end = -1, worst, max_tasks = FEW_INPROC, task_err = 0;
+ 
+ 	print_limits();
+ 	for (i = 0; i < NEEDS; i++) {
++		if (needs[i].test == need_tasks) {
++			max_tasks = probe_tasks(FEW_INPROC, &task_err);
++			code[i] = max_tasks < FEW_PTRACE ? UML_EXIT_SHORT : 0;
++			killed[i] = 0;
++			if (max_tasks < FEW_PTRACE)
++				printf("need %s refused: fork() after %d processes: %s\n",
++				       needs[i].name, max_tasks, strerror(task_err));
++			else
++				printf("need %s ok\n", needs[i].name);
++			fflush(stdout);
++			continue;
++		}
+ 		code[i] = run_test(i);
+ 		killed[i] = test_killed;
+ 		if (code[i])
+@@ -682,13 +700,16 @@ static void __init __attribute__((noreturn)) check_host(void)
+ 	for (m = 0; m < 3; m++) {
+ 		worst = 0;
+ 		for (i = 0; i < NEEDS; i++) {
+-			if (!code[i] || !((needs[i].modes | (killed[i] ? needs[i].killed : 0)) & modes[m].mode))
++			int c = needs[i].test == need_tasks ?
++				(max_tasks < modes[m].min_tasks ? UML_EXIT_SHORT : 0) : code[i];
++
++			if (!c || !((needs[i].modes | (killed[i] ? needs[i].killed : 0)) & modes[m].mode))
+ 				continue;
+ 			if (!worst)
+ 				printf("mode %s refused:", modes[m].name);
+ 			printf(" %s", needs[i].name);
+-			if (code[i] > worst)
+-				worst = code[i];
++			if (c > worst)
++				worst = c;
+ 		}
+ 		if (!worst)
+ 			printf("mode %s ok", modes[m].name);

@@ -1,0 +1,51 @@
+From: Azathothas <ajamx101@gmail.com>
+Subject: [PATCH] KVM: pfncache: Evict vCPUs in gfn_to_pfn_cache_invalidate_all
+
+gfn_to_pfn_cache_invalidate_all() cleared gpc->valid without kicking
+vCPUs out of guest mode. Even though kvm_mmu_notifier_release() runs
+when the VMM mm ends, evicting any vCPU that holds a valid cache
+matches gfn_to_pfn_cache_invalidate_start() and ensures the switcher
+cannot touch a PVCS page after invalidation.
+
+Found by reading (T-116). podos change.
+
+---
+ virt/kvm/pfncache.c | 19 +++++++++++++++++--
+ 1 file changed, 17 insertions(+), 2 deletions(-)
+
+diff --git a/virt/kvm/pfncache.c b/virt/kvm/pfncache.c
+--- a/virt/kvm/pfncache.c
++++ b/virt/kvm/pfncache.c
+@@ -21,14 +21,30 @@
+ 
+ void gfn_to_pfn_cache_invalidate_all(struct kvm *kvm)
+ {
++	DECLARE_BITMAP(vcpu_bitmap, KVM_MAX_VCPUS);
+ 	struct gfn_to_pfn_cache *gpc;
++	bool evict_vcpus = false;
+ 
+-	guard(spinlock)(&kvm->gpc_lock);
++	spin_lock(&kvm->gpc_lock);
+ 
+ 	list_for_each_entry(gpc, &kvm->gpc_list, list) {
+ 		guard(write_lock_irq)(&gpc->lock);
+-		gpc->valid = false;
++		if (gpc->valid) {
++			gpc->valid = false;
++			if (gpc->vcpu && (gpc->usage & KVM_GUEST_USES_PFN)) {
++				if (!evict_vcpus) {
++					evict_vcpus = true;
++					bitmap_zero(vcpu_bitmap, KVM_MAX_VCPUS);
++				}
++				__set_bit(gpc->vcpu->vcpu_idx, vcpu_bitmap);
++			}
++		}
+ 	}
++
++	spin_unlock(&kvm->gpc_lock);
++
++	if (evict_vcpus)
++		kvm_make_vcpus_request_mask(kvm, kvm_gpc_refresh_request(), vcpu_bitmap);
+ }
+ 
+ /*
