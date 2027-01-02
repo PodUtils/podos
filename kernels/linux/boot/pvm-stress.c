@@ -362,26 +362,34 @@ static int user_read64(struct vm *v, uint64_t gva, uint64_t *val)
 	return 0;
 }
 
+// Write 64 bits from guest supervisor mode so KVM traps writes to guest PTs.
+static int guest_write64(struct vm *v, uint64_t gva, uint64_t val)
+{
+	struct kvm_regs r = {.rip = G_CALL + 0x20, .rsp = G_STACK + 0x800, .rdi = gva, .rsi = val, .rflags = 2};
+
+	return ioctl(v->vcpu, KVM_SET_REGS, &r) || vm_run(v) != P_CALL;
+}
+
 // 0055 and 0056: PCID flush on invalid shadow root and invlpg across evicted PCIDs.
 static int pcid(void)
 {
 	enum { G_DATA = 0x18000, G_ALT = 0x19000 };
 	const uint64_t val_a = 0x1111222233334444ULL, val_b = 0x5555666677778888ULL;
+	const uint64_t pte_gva = G_PT + (G_DATA >> 12) * 8;
 	struct vm v;
 	struct kvm_sregs s;
-	uint64_t *pt, got = 0;
-	uint64_t mode;
+	uint64_t got = 0, mode;
 	int bad = 0;
 
 	if (vm_open(&v))
 		return 1;
 	vm_setup(&v);
-	// mov (%rdi), %rax; syscall
+	// mov (%rdi), %rax; syscall (user) and mov %rsi, (%rdi); out 0x10; jmp . (super)
 	memcpy(v.mem + G_USER + 0x200, "\x48\x8b\x07\x0f\x05", 5);
-	pt = (uint64_t *)(v.mem + G_PT);
+	memcpy(v.mem + G_CALL + 0x20, "\x48\x89\x37\xe6\x10\xeb\xfe", 7);
 	*(uint64_t *)(v.mem + G_DATA) = val_a;
 	*(uint64_t *)(v.mem + G_ALT) = val_b;
-	pt[G_DATA >> 12] = G_DATA | 7;
+	((uint64_t *)(v.mem + G_PT))[G_DATA >> 12] = G_DATA | 7;
 	if (ioctl(v.vcpu, KVM_GET_SREGS, &s))
 		return vm_close(&v), 1;
 	s.cr4 |= 1ULL << 17; // CR4.PCIDE
@@ -396,18 +404,18 @@ static int pcid(void)
 	bad |= user_read64(&v, G_DATA, &got) || got != val_a;
 	for (uint64_t p = 2; p <= 7; p++)
 		bad |= vm_call(&v, HC_LOAD_PGTBL, mode | 1, G_TOP2 | p, 0, NULL) != P_CALL;
-	pt[G_DATA >> 12] = G_ALT | 7;
+	bad |= guest_write64(&v, pte_gva, G_ALT | 7);
 	bad |= vm_call(&v, HC_LOAD_PGTBL, mode | 1, G_TOP | 1, 0, NULL) != P_CALL;
 	bad |= user_read64(&v, G_DATA, &got) || got != val_b;
 	if (bad)
 		printf("podos-pvm: stress pcid: 0055 flush missed (got %#llx)\n", (unsigned long long)got);
 	// 0056: populate PCIDs 1..6 (> prev_roots), remap, invlpg, return NOFLUSH to PCID 1.
-	pt[G_DATA >> 12] = G_DATA | 7;
+	bad |= guest_write64(&v, pte_gva, G_DATA | 7);
 	for (uint64_t p = 1; p <= 6; p++) {
 		bad |= vm_call(&v, HC_LOAD_PGTBL, mode | 1, (p & 1 ? G_TOP : G_TOP2) | p, 0, NULL) != P_CALL;
 		bad |= user_read64(&v, G_DATA, &got) || got != val_a;
 	}
-	pt[G_DATA >> 12] = G_ALT | 7;
+	bad |= guest_write64(&v, pte_gva, G_ALT | 7);
 	bad |= vm_call(&v, HC_TLB_INVLPG, G_DATA, 0, 0, NULL) != P_CALL;
 	bad |= vm_call(&v, HC_LOAD_PGTBL, mode, G_TOP | 1, 0, NULL) != P_CALL;
 	bad |= user_read64(&v, G_DATA, &got) || got != val_b;
@@ -441,7 +449,6 @@ static int nmi(void)
 	}
 	__atomic_store_n(&stop, 0, __ATOMIC_RELEASE);
 	spin_setup(&v);
-	// Direct SIGALRM to the vCPU worker thread so the deadline loop is not interrupted.
 	sigemptyset(&alarm);
 	sigaddset(&alarm, SIGALRM);
 	pthread_sigmask(SIG_BLOCK, &alarm, NULL);
@@ -461,8 +468,7 @@ static int nmi(void)
 	pthread_sigmask(SIG_UNBLOCK, &alarm, NULL);
 	close(pfd);
 	vm_close(&v);
-	printf("podos-pvm: stress nmi: PMU NMI active, %lu starts of the vCPU\n",
-	       (unsigned long)starts);
+	printf("podos-pvm: stress nmi: PMU NMI active, %lu starts of the vCPU\n", (unsigned long)starts);
 	return starts == NULL;
 }
 
