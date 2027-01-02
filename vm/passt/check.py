@@ -21,7 +21,10 @@ SOCK_SEQPACKET socket: one Ethernet frame for each message. Cases:
   slow     the same without chance: the server reads nothing until the window has settled
            (slow.py)
   gap      data of the guest in another order, missing, or with the socket full (gap.py)
-  IPv6     tcp, refused, window, slow and gap again with IPv6 (guest6.py), where the
+  edge     window right edge, FIN behind a gap, bad sequence numbers, out-of-order page
+           memory, dropped ACKs, and stalls (edge.py)
+  hand     old-ACK bursts, immediate-SYN RTO, and IPv6 local-mode -a (hand.py)
+  IPv6     tcp, refused, window, slow, gap and edge again with IPv6 (guest6.py), where the
            host has it
   remote   the same to a server that is far away (remote.py), in a network
            namespace. Skipped where the host gives no such namespace;
@@ -333,7 +336,7 @@ def main(argv):
         else:
             print("passt check: IPv6: skipped: this host has none")
     here = os.path.dirname(os.path.abspath(__file__))
-    if any(subprocess.run([sys.executable, "-I", os.path.join(here, part), passt]).returncode for part in ("slow.py", "gap.py")):
+    if any(subprocess.run([sys.executable, "-I", os.path.join(here, part), passt]).returncode for part in ("slow.py", "gap.py", "edge.py", "hand.py")):
         return 1
     ns = ["unshare", "--map-root-user", "--net"] if os.geteuid() else ["unshare", "--net"]
     if subprocess.run([*ns, sys.executable, "-I", "-c", "open('/dev/net/tun', 'r+b', 0)"], stderr=subprocess.DEVNULL).returncode:

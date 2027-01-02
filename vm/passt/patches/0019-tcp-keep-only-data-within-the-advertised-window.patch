@@ -1,0 +1,410 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Azathothas <ajamx101@gmail.com>
+Date: Tue, 29 Dec 2026 09:15:00 +0000
+Subject: [PATCH] tcp: keep only data within the advertised window
+
+Patch 0015 bounded out-of-order storage by the 4 MiB ring alone. A stale
+duplicate past the advertised window right edge could enter the ring and reach
+the server once intervening data arrived. In addition, tcp_data_from_tap()
+fell through to unsigned subtraction when a sequence number was outside the
+comparison range of SEQ_GE and SEQ_LT in both directions, and a keep-alive
+segment in a batch could discard earlier segments or a piggybacked ACK.
+
+Commit wnd_end only when frames actually transmit in tcp_payload_flush() and
+tcp_vu.c, so a dropped window update never advances the right edge. Clamp peer
+Window Scale values above 14 per RFC 7323 and disable scaling when the peer
+omits the option. Reject incomparable sequence numbers before subtraction in
+both passes, clip segments to wnd_end, route keep-alive ACKs through ordinary
+batch accounting, and reconstruct wnd_end on migration without altering the
+transfer record layout.
+
+vm/passt/edge.py covers both handshake directions, unscaled windows, WS > 14
+clamping, keep-alive batches, sequence wrap at 2^32, and incomparable sequence
+numbers.
+---
+ tcp.c          | 153 ++++++++++++++++++++++++++++++++++++-------------
+ tcp_buf.c      |   5 +-
+ tcp_conn.h     |   4 ++
+ tcp_internal.h |   1 +
+ tcp_vu.c       |   2 +
+ 5 files changed, 123 insertions(+), 42 deletions(-)
+
+diff --git a/tcp.c b/tcp.c
+index a0d1958..11890ca 100644
+--- a/tcp.c
++++ b/tcp.c
+@@ -1000,6 +1000,27 @@ static void tcp_fill_header(struct tcphdr *th,
+ 	}
+ }
+ 
++/**
++ * tcp_wnd_end_commit() - Record the right edge of a segment that went out
++ * @conn:	Connection pointer
++ * @th:		Transmitted TCP header
++ */
++void tcp_wnd_end_commit(struct tcp_tap_conn *conn, const struct tcphdr *th)
++{
++	uint32_t wnd, end;
++
++	if (th->rst || conn->events == CLOSED)
++		return;
++
++	wnd = ntohs(th->window);
++	if (!th->syn && (conn->events & ESTABLISHED))
++		wnd <<= conn->ws_to_tap;
++
++	end = ntohl(th->ack_seq) + wnd;
++	if ((int32_t)(end - conn->wnd_end) > 0)
++		conn->wnd_end = end;
++}
++
+ /**
+  * tcp_fill_headers() - Fill 802.3, IP, TCP headers
+  * @c:			Execution context
+@@ -1468,10 +1489,15 @@ fill:
+ 				mss = ROUND_DOWN(mss, PAGE_SIZE);
+ 		}
+ 
+-		conn->ws_to_tap = MIN(MAX_WS, tinfo.tcpi_snd_wscale);
+-
+-		*opts = TCP_SYN_OPTS(mss, conn->ws_to_tap);
+-		*optlen = sizeof(*opts);
++		if ((conn->events & TAP_SYN_RCVD) && !conn->peer_ws) {
++			conn->ws_to_tap = 0;
++			opts->mss = TCP_OPT_MSS(mss);
++			*optlen = sizeof(opts->mss);
++		} else {
++			conn->ws_to_tap = MIN(MAX_WS, tinfo.tcpi_snd_wscale);
++			*opts = TCP_SYN_OPTS(mss, conn->ws_to_tap);
++			*optlen = sizeof(*opts);
++		}
+ 	} else {
+ 		flags |= ACK;
+ 	}
+@@ -1613,8 +1639,9 @@ static void tcp_get_tap_ws(struct tcp_tap_conn *conn,
+ {
+ 	int ws = tcp_opt_get(opts, optlen, OPT_WS, NULL, NULL);
+ 
+-	if (ws >= 0 && ws <= TCP_WS_MAX)
+-		conn->ws_from_tap = ws;
++	conn->peer_ws = ws >= 0;
++	if (conn->peer_ws)
++		conn->ws_from_tap = MIN(ws, TCP_WS_MAX);
+ 	else
+ 		conn->ws_from_tap = 0;
+ }
+@@ -1934,6 +1961,7 @@ static void tcp_conn_from_tap(const struct ctx *c, sa_family_t af,
+ 	conn->seq_init_from_tap = ntohl(th->seq);
+ 	conn->seq_from_tap = conn->seq_init_from_tap + 1;
+ 	conn->seq_max_from_tap = conn->seq_from_tap;
++	conn->wnd_end = conn->seq_from_tap;
+ 	conn->seq_asked = conn->seq_init_from_tap - 1;
+ 	conn->seq_ack_to_tap = conn->seq_from_tap;
+ 
+@@ -2087,15 +2115,29 @@ static void tcp_ack_poll_restart(const struct ctx *c, struct tcp_tap_conn *conn,
+ 		tcp_timer_ctl(c, conn, now);
+ }
+ 
++static bool tcp_seq_valid(uint32_t seq, uint32_t ref)
++{
++	return SEQ_GE(seq, ref) || SEQ_LT(seq, ref);
++}
++
++/* Both passes clip to the right edge advertised before the batch. */
++static size_t tcp_payload_in_window(uint32_t edge, uint32_t seq, size_t len)
++{
++	int32_t room = edge - seq;
++
++	return room > 0 ? MIN(len, (size_t)room) : 0;
++}
++
+ /**
+  * tcp_keep_from_tap() - Keep data from tap that the socket didn't get
+  * @conn:	Connection pointer
+  * @p:		Pool of TCP packets, with TCP headers
+  * @idx:	Index of first data packet in pool
++ * @edge:	Advertised right edge on entry to the batch
+  * @now:	Current timestamp
+  */
+ static void tcp_keep_from_tap(struct tcp_tap_conn *conn, const struct pool *p,
+-			      int idx, const struct timespec *now)
++			      int idx, uint32_t edge, const struct timespec *now)
+ {
+ 	int i;
+ 
+@@ -2103,6 +2145,7 @@ static void tcp_keep_from_tap(struct tcp_tap_conn *conn, const struct pool *p,
+ 		struct tcphdr th_storage;
+ 		const struct tcphdr *th;
+ 		struct iov_tail data;
++		uint32_t seq;
+ 		ssize_t len;
+ 
+ 		/* tcp_data_from_tap() can have stopped before this one */
+@@ -2111,12 +2154,19 @@ static void tcp_keep_from_tap(struct tcp_tap_conn *conn, const struct pool *p,
+ 			continue;
+ 
+ 		len = tcp_packet_data_len(th, iov_tail_size(&data));
+-		if (len <= 0 ||
+-		    SEQ_LE(ntohl(th->seq) + len, conn->seq_from_tap))
++		if (len <= 0 || th->rst)
++			continue;
++
++		seq = ntohl(th->seq);
++		if (!tcp_seq_valid(seq, conn->seq_from_tap))
++			continue;
++
++		len = tcp_payload_in_window(edge, seq, len);
++		if (!len || SEQ_LE(seq + len, conn->seq_from_tap))
+ 			continue;
+ 
+ 		iov_drop_header(&data, th->doff * 4UL);
+-		tcp_ooo_add(conn, ntohl(th->seq), &data, len, now);
++		tcp_ooo_add(conn, seq, &data, len, now);
+ 	}
+ }
+ 
+@@ -2136,7 +2186,8 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+ 			     const struct pool *p, int idx,
+ 			     const struct timespec *now)
+ {
+-	uint32_t fin_seq = 0, prev_from_tap = conn->seq_from_tap;
++	uint32_t edge = conn->wnd_end, fin_seq = 0;
++	uint32_t prev_from_tap = conn->seq_from_tap;
+ 	int i, iov_i, ack = 0, fin = 0, retr = 0, keep = -1;
+ 	bool again = false;
+ 	uint16_t max_ack_seq_wnd = conn->wnd_from_tap;
+@@ -2157,7 +2208,7 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+ 		struct tcphdr th_storage;
+ 		const struct tcphdr *th;
+ 		struct iov_tail data;
+-		size_t off, size;
++		size_t off, size, payload;
+ 		int count;
+ 
+ 		if (!packet_get(p, i, &data))
+@@ -2182,29 +2233,8 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+ 		iov_drop_header(&data, off);
+ 
+ 		seq = ntohl(th->seq);
+-		if (SEQ_LT(seq, conn->seq_from_tap) && len <= 1) {
+-			flow_trace(conn,
+-				   "keep-alive sequence: %u, previous: %u",
+-				   seq, conn->seq_from_tap);
+-
+-			if (tcp_send_flag(c, conn, ACK, now))
+-				return -1;
+-
+-			conn->ack_polls = 0;
+-			tcp_timer_ctl(c, conn, now);
+-
+-			if (setsockopt(conn->sock, SOL_SOCKET, SO_KEEPALIVE,
+-				       &((int){ 1 }), sizeof(int)))
+-				flow_trace(conn, "failed to set SO_KEEPALIVE");
+-
+-			if (packet_next(p, i) == p->count) {
+-				tcp_tap_window_update(c, conn,
+-						      ntohs(th->window), now);
+-				return packet_next(p, i) - i;
+-			}
+-
++		if (!tcp_seq_valid(seq, conn->seq_from_tap))
+ 			continue;
+-		}
+ 
+ 		ack_seq = ntohl(th->ack_seq);
+ 
+@@ -2215,6 +2245,7 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+ 			    SEQ_GE(ack_seq, max_ack_seq)) {
+ 				/* Fast re-transmit */
+ 				retr = !len && !th->fin &&
++				       !SEQ_LT(seq, conn->seq_from_tap) &&
+ 				       ack_seq == max_ack_seq &&
+ 				       ntohs(th->window) == max_ack_seq_wnd;
+ 
+@@ -2232,16 +2263,44 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+ 			}
+ 		}
+ 
+-		if (th->fin) {
+-			fin = 1;
+-			fin_seq = seq + len;
++		if (SEQ_LT(seq, conn->seq_from_tap) && len <= 1 && !th->fin) {
++			flow_trace(conn,
++				   "keep-alive sequence: %u, previous: %u",
++				   seq, conn->seq_from_tap);
++
++			again = true;
++			conn->ack_polls = 0;
++			tcp_timer_ctl(c, conn, now);
++
++			if (setsockopt(conn->sock, SOL_SOCKET, SO_KEEPALIVE,
++				       &((int){ 1 }), sizeof(int)))
++				flow_trace(conn, "failed to set SO_KEEPALIVE");
++
++			continue;
+ 		}
+ 
+-		if (SEQ_GT(seq + len + th->fin, conn->seq_max_from_tap))
+-			conn->seq_max_from_tap = seq + len + th->fin;
++		payload = len;
++		len = tcp_payload_in_window(edge, seq, payload);
++		if (len != payload)
++			again = true;
++
++		if (th->fin) {
++			uint32_t end = seq + payload;
++
++			if (len == payload && (int32_t)(edge - end) >= 0) {
++				fin = 1;
++				fin_seq = end;
++				if (SEQ_GT(end + 1, conn->seq_max_from_tap))
++					conn->seq_max_from_tap = end + 1;
++			} else {
++				again = true;
++			}
++		}
+ 
+ 		if (!len)
+ 			continue;
++		if (SEQ_GT(seq + len, conn->seq_max_from_tap))
++			conn->seq_max_from_tap = seq + len;
+ 
+ 		/* Use data from this buffer only in these two cases:
+ 		 *
+@@ -2272,14 +2331,20 @@ static int tcp_data_from_tap(const struct ctx *c, struct tcp_tap_conn *conn,
+ 				keep = i;
+ 			continue;
+ 		}
++		if (!SEQ_GE(seq_from_tap, seq))
++			continue;
+ 		seq_offset = seq_from_tap - seq;
++		if (seq_offset >= len)
++			continue;
+ 
+ 		iov_drop_header(&data, seq_offset);
+ 		size = len - seq_offset;
+ 		count = iov_tail_clone(&tcp_iov[iov_i], UIO_MAXIOV - iov_i,
+ 				       &data);
+ 		if (count < 0)
+-			break;
++			continue;
++		if (len != payload)
++			count = iov_truncate(&tcp_iov[iov_i], count, size);
+ 		seq_from_tap += size;
+ 		iov_i += count;
+ 
+@@ -2355,7 +2420,7 @@ out:
+ 	tcp_ooo_trim(conn);
+ 
+ 	if (SEQ_GT(conn->seq_max_from_tap, conn->seq_from_tap)) {
+-		tcp_keep_from_tap(conn, p, idx, now);
++		tcp_keep_from_tap(conn, p, idx, edge, now);
+ 
+ 		if (!(conn->flags & SOCK_FULL)) {
+ 			int ret = tcp_ooo_send(conn);
+@@ -2427,6 +2492,8 @@ static void tcp_conn_from_sock_finish(const struct ctx *c,
+ {
+ 	tcp_tap_window_update(c, conn, ntohs(th->window), now);
+ 	tcp_get_tap_ws(conn, opts, optlen);
++	if (!conn->peer_ws)
++		conn->ws_to_tap = 0;
+ 
+ 	/* First value is not scaled */
+ 	if (!(conn->wnd_from_tap >>= conn->ws_from_tap))
+@@ -2437,6 +2504,7 @@ static void tcp_conn_from_sock_finish(const struct ctx *c,
+ 	conn->seq_init_from_tap = ntohl(th->seq) + 1;
+ 	conn->seq_from_tap = conn->seq_init_from_tap;
+ 	conn->seq_max_from_tap = conn->seq_from_tap;
++	conn->wnd_end += conn->seq_from_tap;
+ 	conn->seq_asked = conn->seq_init_from_tap - 1;
+ 	conn->seq_ack_to_tap = conn->seq_from_tap;
+ 
+@@ -4177,6 +4245,9 @@ int tcp_flow_migrate_target(struct ctx *c, int fd)
+ 	conn->seq_asked			= conn->seq_from_tap - 1;
+ 	conn->seq_ack_to_tap		= ntohl(t.seq_ack_to_tap);
+ 	conn->seq_init_from_tap		= ntohl(t.seq_init_from_tap);
++	conn->wnd_end			= conn->seq_ack_to_tap +
++					  ((uint32_t)conn->wnd_to_tap << conn->ws_to_tap);
++	conn->peer_ws			= t.ws_to_tap || t.ws_from_tap;
+ 
+ 	if ((rc = tcp_flow_repair_socket(c, conn))) {
+ 		flow_err(flow, "Can't set up socket: %s, drop", strerror_(-rc));
+diff --git a/tcp_buf.c b/tcp_buf.c
+index c9d675e..63706fe 100644
+--- a/tcp_buf.c
++++ b/tcp_buf.c
+@@ -137,10 +137,13 @@ static void tcp_revert_seq(const struct ctx *c, struct tcp_tap_conn **conns,
+  */
+ void tcp_payload_flush(const struct ctx *c, const struct timespec *now)
+ {
+-	size_t m;
++	size_t i, m;
+ 
+ 	m = tap_send_frames(c, &tcp_l2_iov[0][0], TCP_NUM_IOVS,
+ 			    tcp_payload_used);
++	for (i = 0; i < m; i++)
++		tcp_wnd_end_commit(tcp_frame_conns[i],
++				   tcp_l2_iov[i][TCP_IOV_PAYLOAD].iov_base);
+ 	if (m != tcp_payload_used) {
+ 		tcp_revert_seq(c, &tcp_frame_conns[m], &tcp_l2_iov[m],
+ 			       tcp_payload_used - m, now);
+diff --git a/tcp_conn.h b/tcp_conn.h
+index e797e4b..252a7f1 100644
+--- a/tcp_conn.h
++++ b/tcp_conn.h
+@@ -38,7 +38,9 @@
+  * @seq_init_from_tap:	Guest sequence base for bytes acknowledged by the peer
+  * @seq_max_from_tap:	End of the last data the guest sent, taken or not
+  * @seq_asked:		Missing data that we last asked the guest for
++ * @wnd_end:		Furthest advertised right edge, relative to ISN+1 before SYN-ACK
+  * @ooo:		Slot for data that waits (tcp_ooo.c), or zero
++ * @peer_ws:		Guest included a Window Scale option
+  */
+ struct tcp_tap_conn {
+ 	/* Must be first element */
+@@ -124,8 +126,10 @@ struct tcp_tap_conn {
+ 	uint32_t	seq_init_from_tap;
+ 	uint32_t	seq_max_from_tap;
+ 	uint32_t	seq_asked;
++	uint32_t	wnd_end;
+ 
+ 	uint8_t		ooo;
++	bool		peer_ws;
+ };
+ 
+ /**
+diff --git a/tcp_internal.h b/tcp_internal.h
+index c03ba62..63d18e0 100644
+--- a/tcp_internal.h
++++ b/tcp_internal.h
+@@ -189,6 +189,7 @@ struct tcp_info_linux;
+ #define IP4_CMASK	0x0000FFFF
+ #define TCP_CSUM	0x40000000
+ 
++void tcp_wnd_end_commit(struct tcp_tap_conn *conn, const struct tcphdr *th);
+ size_t tcp_fill_headers(const struct ctx *c, struct tcp_tap_conn *conn,
+ 			struct ethhdr *eh,
+ 			struct iphdr *ip4h, struct ipv6hdr *ip6h,
+diff --git a/tcp_vu.c b/tcp_vu.c
+index c83abd6..5c73935 100644
+--- a/tcp_vu.c
++++ b/tcp_vu.c
+@@ -206,6 +206,7 @@ int tcp_vu_send_flag(const struct ctx *c, struct tcp_tap_conn *conn, int flags,
+ 					       hdrlen + optlen);
+ 	}
+ 	vu_flush(vdev, vq, flags_elem, elem_cnt, hdrlen + optlen);
++	tcp_wnd_end_commit(conn, &th);
+ 	if (dup_elem_cnt) {
+ 		vu_flush(vdev, vq, &flags_elem[elem_cnt], dup_elem_cnt,
+ 			 hdrlen + optlen);
+@@ -418,6 +419,7 @@ static void tcp_vu_prepare(const struct ctx *c, struct tcp_tap_conn *conn,
+ 	else
+ 		IOV_PUSH_HEADER(&l2frame, ip6h);
+ 	IOV_PUSH_HEADER(&l2frame, th);
++	tcp_wnd_end_commit(conn, &th);
+ }
+ 
+ /**
+-- 
+2.56.1
+
