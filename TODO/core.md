@@ -7102,6 +7102,14 @@ bash scripts/profile-test.sh
 bash scripts/cloud-setup.sh session && bash scripts/cloud-setup.sh session --offline
 ```
 
+## Done
+
+2026-12-29: A fresh clone of `main` at `0578ccff` ran `cloud-setup.sh session --smoke` and then `kernel --smoke` on two
+Ubuntu 24.04 Colab hosts with no earlier cache. Intel Xeon 2.20GHz: session 36 s, kernel 91 s (LLVM 22.1.8, Zig 0.16.0,
+Node 24.22.3), both exit 0. AMD EPYC 7B12: session 24 s, kernel 66 s, both exit 0. Open: the other hosted harnesses of
+`docs/hosted-sessions.md` (step 3).
+
+
 # T-091: A flush of the guest does not sync the ubd file of the host
 
 **Source:** The review of `drivers/ubd_kern.c` for T-086 (2026-12-16)
@@ -8348,6 +8356,14 @@ amd64, ubuntu-24.04)`, `images / build (web, arm64, ubuntu-24.04-arm)` and `rung
 passed, and `podos-20261225-013ed82` has the image. Open: the second half of step 3. No run that
 compares two builds of `web` for one architecture was found. Build each architecture two times
 from one commit and compare the SHA-256 of the files of the image.
+
+2026-12-29: `images/repeat.sh web amd64` ran on `podos-g1`. Before the fix in `images/build.sh`, four files had
+the same bytes (`erofs`, `ext4.zst`, `oci.tar`, `packages.txt`); only `BUILDINFO.txt` differed, because the
+`units.sh` self-test prints its two ordering cycles in a random order. With the `podos-cycle-[ab].service` lines
+omitted from `BUILDINFO.txt`, two builds of the same commit give `repeat.sh: 5 files, the same bytes in both
+builds` (exit 0, `BUILDINFO.txt` SHA-256 `bc37a10f6f42aac1fea49ed936246e61d8de6ec5dae1157a03763418dfd6d97d`).
+Open: two builds of `web arm64`.
+
 
 # T-108: The golden snapshot and the system checks of the image web in each release
 
@@ -13169,7 +13185,7 @@ kernels/linux/boot/gvisor-check.sh uml-smp KERNEL WORKDIR ZIG    # hostfs: pass
 **Milestone:** M1
 **Priority:** P2
 **Effort:** S
-**Status:** open
+**Status:** done
 
 ## Problem
 
@@ -13194,6 +13210,16 @@ and `uml-inproc`.
 ```sh
 vm/state/check.sh KERNEL PASST IMAGE.ext4.zst VM-STATE WORKDIR    # one part on each host
 ```
+
+## Done
+
+2026-12-29: One state moved between two vendors with `vm/state/check.sh` (release `vm-20261226-54e6f35`, kernel
+`uml-inproc`). Host A (Intel Xeon, `save`): 10 saves with a stop of 45 to 637 ms, the first read all (25.5 s in all, 175 MiB),
+the next ones by the map; the disk grew to 13 GiB during 8 more saves; 227 MiB held at generation 19. The state (76603076 bytes
+as `tar.gz`, SHA-256 `39f158f1d8fa3fb5ce6dd1f2d60da528e82a2046010f0f53393a2e9d9bf8b9c1`) went through a PC by `ssh cat`,
+4 min 48 s (about 0.27 MB/s). Host B (AMD EPYC 7B12, `restore`): generation 19 restored in 1569 ms, login after 6 s,
+322 transfers and 192 files right, a save of the changed machine and a save while it was off: the state of 235M restores to the
+same bytes. Result: pass, rc 0. The way back, Xeon from EPYC: host A (EPYC 7B12) made 13 saves with a stop of 13 to 20 ms (generation 24, 275 MiB held); the state (87056152 bytes, SHA-256 `63f3f97958ae308df2afc3c83b30225628a8dba959e2d195fdc6f04d1c4a6915`) went by `ssh cat` in 13 min 22 s. Host B (Intel Xeon 2.20GHz) restored generation 24 in 5415 ms, login after 17 s, 1790 transfers and 201 files right; the state of 282M restores to the same bytes. Result: pass, both directions. Not run: a COW with two prepared bases (step 2).
 
 # T-232: No image of podos has a browser, or Docker for a box of its own
 
@@ -13485,7 +13511,7 @@ up to 104 s (`tcpi_backoff` 9). After 30 s they go on.
 **Milestone:** M2
 **Priority:** P3
 **Effort:** S
-**Status:** partial
+**Status:** done
 
 ## Problem
 
@@ -13516,6 +13542,10 @@ docker load -i agent-box-amd64.oci.tar && podman load -i agent-box-amd64.oci.tar
 2026-12-26: `oci.py` writes `manifest.json`, and `ocicheck.py` refuses an archive where the two do not
 name the same blobs. A small archive loads and runs with Docker 29.9.2, and `skopeo` 1.18.0 reads the
 same digest from it. Open: `podman load`, not run, and a release.
+
+2026-12-29: The archive `agent-box-amd64.oci.tar` of release `podos-20261226-54e6f35` (608450560 bytes, with
+`manifest.json`) loads on `podos-g1` with Docker 29.10.2 (`Loaded image: agent-box:debian13`) and with
+Podman 4.9.3 (`Loaded image: localhost/agent-box:debian13`). Both exit with 0.
 
 # T-218: Downloads of a build that have one source and no pin of podos
 

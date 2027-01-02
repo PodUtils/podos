@@ -28,15 +28,15 @@ There is no `XL`: split larger work into two entries.
 
 ## Entries
 
-**239 entries: 52 open, 22 partial, 0 blocked, 165 done.**
+**239 entries: 51 open, 21 partial, 0 blocked, 167 done.**
 
 | Priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 3 | 3 |
 | P1 | 1 | 8 | 0 | 66 | 75 |
-| P2 | 21 | 7 | 0 | 69 | 97 |
-| P3 | 30 | 7 | 0 | 27 | 64 |
-| **All** | 52 | 22 | 0 | 165 | 239 |
+| P2 | 20 | 7 | 0 | 70 | 97 |
+| P3 | 30 | 6 | 0 | 28 | 64 |
+| **All** | 51 | 21 | 0 | 167 | 239 |
 
 | ID | Priority | Effort | Milestone | Category | Status | Item |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -248,7 +248,7 @@ There is no `XL`: split larger work into two entries.
 | [T-236](core.md) | P3 | S | M1 | defect | done | um_free_irq() frees an entry that the handler of SIGIO can still have |
 | [T-237](core.md) | P1 | S | M1 | defect | done | UML: a guest with one CPU stands still while the network peer takes no packets |
 | [T-238](core.md) | P3 | S | M1 | chore | open | The checks of the hostfs shares never ran on gVisor |
-| [T-239](core.md) | P2 | S | M1 | measurement | open | A machine state never moved between two hosted notebooks |
+| [T-239](core.md) | P2 | S | M1 | measurement | done | A machine state never moved between two hosted notebooks |
 | [T-241](core.md) | P1 | S | M1 | defect | done | uml, uml-smp: an event of the host gets lost when the handler of SIGIO runs inside itself |
 | [T-242](core.md) | P3 | S | M1 | measurement | open | uml-smp: a write to a hostfs share was still open after 5 s, on a kernel that waits in each poll |
 | [T-250](core.md) | P3 | S | M2 | research | open | uml-inproc: two old findings under memory pressure that nobody has shown again |
@@ -263,7 +263,7 @@ There is no `XL`: split larger work into two entries.
 | [T-273](core.md) | P3 | S | M2 | defect | open | UML: a program that opens a name on a share gets the file that had this name before |
 | [T-274](core.md) | P1 | S | M1 | defect | partial | UML: a program writes into another file of the host after a rename there |
 | [T-280](core.md) | P2 | S | M3 | measurement | open | kvm_pvm: no run on a CPU with INVLPGB, on bare metal or on an 8370C |
-| [T-290](core.md) | P3 | S | M2 | feature | partial | docker load takes no OCI archive of podos |
+| [T-290](core.md) | P3 | S | M2 | feature | done | docker load takes no OCI archive of podos |
 | [T-300](core.md) | P2 | S | M2 | defect | done | The check of a full disk raced with the repair of the system and with journald |
 | [T-310](core.md) | P2 | M | M1 | measurement | open | hostdev=: a program that sleeps until the GPU is ready copies slowly |
 | [T-330](core.md) | P1 | M | M1 | defect | done | UML: TCP connections of the guest hang for minutes after passt stood still under full load |
